@@ -54,6 +54,7 @@ pub struct Link {
     pub results: Vec<(String, String)>,
     /// So far the model was told to think first.
     pub thinking: bool,
+    pub previous: Option<&'static str>,
 }
 
 pub struct Ask {
@@ -68,6 +69,7 @@ pub struct Ask {
     pub views: Vec<View>,
     /// Take the time to plan before answering.
     pub think: bool,
+    pub effort: Option<&'static str>,
     /// The size of the picture.
     pub size: (u32, u32),
     /// None: a question that stands for itself.
@@ -77,7 +79,7 @@ pub struct Ask {
 impl Ask {
     /// A question that only needs the words.
     pub fn quick(text: String, marks: (bool, bool)) -> Self {
-        Self { frame: None, back: vec![], text, marks, views: vec![], think: false, size: (1920, 1080), link: None }
+        Self { frame: None, back: vec![], text, marks, views: vec![], think: false, effort: None, size: (1920, 1080), link: None }
     }
 }
 
@@ -94,9 +96,68 @@ fn url(jpeg: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg))
 }
 
+fn nearly_same_pixels(a: &Frame, b: &Frame) -> bool {
+    if !a.same_place(b) || a.bgra.len() != b.bgra.len() {
+        return false;
+    }
+    let pixels = a.bgra.len() / 4;
+    if pixels <= 4096 {
+        return a.bgra == b.bgra;
+    }
+    // Sample ~4096 evenly spaced pixels across the screen; tolerate tiny cursor/clock flicker (<= 2 samples).
+    let step = (pixels / 4096).max(1) * 4;
+    let mut diffs = 0usize;
+    let mut i = 0usize;
+    while i + 3 <= a.bgra.len() {
+        let dr = a.bgra[i].abs_diff(b.bgra[i]);
+        let dg = a.bgra[i + 1].abs_diff(b.bgra[i + 1]);
+        let db = a.bgra[i + 2].abs_diff(b.bgra[i + 2]);
+        if dr > 10 || dg > 10 || db > 10 {
+            diffs += 1;
+            if diffs > 2 {
+                return false;
+            }
+        }
+        i += step;
+    }
+    true
+}
+
+// Only the latest whole frame. A changed pixel, display, size or quality invalidates it.
+#[derive(Default)]
+pub(crate) struct PictureCache(std::sync::Mutex<Option<(Arc<Frame>, u8, (u32,u32), String)>>);
+
+impl PictureCache {
+    pub(crate) fn get(&self, f: &Arc<Frame>, quality: u8, size: (u32,u32)) -> Result<(String,bool)> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((old, q, dims, data)) = slot.as_ref()
+            && *q == quality && *dims == size
+            && (Arc::ptr_eq(old, f) || nearly_same_pixels(old, f))
+        {
+            return Ok((data.clone(), true));
+        }
+        let data = url(&f.jpeg_in(quality, size)?);
+        *slot = Some((f.clone(), quality, size, data.clone()));
+        Ok((data, false))
+    }
+}
+
+#[test]
+fn picture_cache_matches_only_identical_pixels_and_settings() {
+    let cache = PictureCache::default();
+    let frame = |v| Arc::new(Frame::new(8, 8, vec![v; 256]));
+    let hit = |v,q,s| cache.get(&frame(v), q, (s,s)).unwrap().1;
+    assert!(!hit(1,85,8));
+    assert!(hit(1,85,8));
+    assert!(!hit(2,85,8));
+    assert!(!hit(2,86,8));
+    assert!(!hit(2,86,4));
+}
+
 /// The pictures of one question as data URLs.
 #[derive(Default)]
 struct Pictures {
+    cache_hit: bool,
     now: Option<String>,
     back: Vec<(i32, String)>,
     views: Vec<(View, String)>,
@@ -392,6 +453,9 @@ impl Vision {
         let remembers = m.api == Api::OpenAi;
         // a quick question has to be quick
         let effort = if !remembers && a.frame.is_none() { "none" } else if a.think && (a.link.is_none() || !remembers) { &m.think } else { &m.effort };
+        // Subscription requests accept reasoning only at the top level.
+        let plan = self.auth.plan().is_some();
+        let effort = if a.link.is_none() || plan { a.effort.unwrap_or(if a.think && plan { &m.think } else { effort }) } else { effort };
         let mut b = json!({"model": m.model, "stream": true, "reasoning": {"effort": effort}, "tool_choice": "required"});
         let mut set = |k: &str, v: Value| drop(b.as_object_mut().expect("object").insert(k.into(), v));
         if remembers {
@@ -411,8 +475,10 @@ impl Vision {
                 set("previous_response_id", json!(p.response));
             }
             input.extend(l.results.iter().map(|(id, r)| json!({"type": "function_call_output", "call_id": id, "output": r})));
-            if remembers && a.think != l.thinking {
-                input.push(json!({"type": "configuration_update", "reasoning": {"effort": if a.think { &m.think } else { &m.effort }}}));
+            let changed = if a.effort.is_some() { a.effort != l.previous } else { a.think != l.thinking };
+            if remembers && changed && !plan {
+                let level = a.effort.unwrap_or(if a.think { &m.think } else { &m.effort });
+                input.push(json!({"type": "configuration_update", "reasoning": {"effort": level}}));
             }
         }
         let mut content = vec![json!({"type": "input_text", "text": a.text})];
@@ -422,7 +488,7 @@ impl Vision {
         }
         for (view, url) in &see.views {
             content.extend(picture(view.text.clone(), url).map(|mut part| {
-                if view.once {
+                if view.once && !remembers {
                     part[ONCE] = json!(true);
                 }
                 part
@@ -455,10 +521,17 @@ impl Vision {
         let silent = if a.think || self.provider.ponders() { SILENT_THINKING } else { SILENT };
         *size = a.size;
         let whole = a.size;
+        let cache = self.line.as_ref().map(|l| l.pictures.clone());
         let see = tokio::task::spawn_blocking(move || {
             let mut see = Pictures { back: back.iter().map(|(id, jpeg)| (*id, url(jpeg))).collect(), ..Pictures::default() };
             if let Some(f) = frame {
-                see.now = Some(url(&f.jpeg_in(quality, whole)?));
+                see.now = Some(if let Some(cache) = cache {
+                    let (data, hit) = cache.get(&f, quality, whole)?;
+                    see.cache_hit = hit;
+                    data
+                } else {
+                    url(&f.jpeg_in(quality, whole)?)
+                });
                 see.views = views.into_iter().map(|v| v.jpeg(&f, quality).map(|j| (v, url(&j)))).collect::<Result<_>>()?;
             }
             anyhow::Ok(see)
@@ -497,7 +570,7 @@ impl Vision {
                     let (u, worth) = (&r["usage"], token_cost(&self.provider.model, &self.provider.price, paid, &r["usage"]));
                     let usd = if self.auth.plan().is_some() { 0.0 } else { worth };
                     let usage = json!({"in": u["input_tokens"], "cached": u["input_tokens_details"]["cached_tokens"], "written": u["input_tokens_details"]["cache_write_tokens"],
-                        "out": u["output_tokens"], "thought": u["output_tokens_details"]["reasoning_tokens"], "kb": kb, "encoded_ms": encoded, "headers_ms": headers, "server_ms": server});
+                        "out": u["output_tokens"], "thought": u["output_tokens_details"]["reasoning_tokens"], "kb": kb, "encoded_ms": encoded, "cache_hit": see.cache_hit, "headers_ms": headers, "server_ms": server});
                     if let Some(h) = hold.take() {
                         let mut info = json!({"model": self.provider.model, "tier": tier, "usage": usage});
                         if self.auth.plan().is_some() {
@@ -802,9 +875,9 @@ mod tests {
         let ledger = Ledger::open(&dir.join("costs.jsonl"), Budget::default(), Default::default()).unwrap().on_plan(true);
         let vision = Vision { http: client().unwrap(), auth, provider: Provider::default(), quality: 85, prompts: Arc::default(), case: Case::default(), line: Some(line.clone()) };
         let (mut from, mut results) = (None, vec![]);
-        for _ in 0..2 {
-            let link = Link { conn, from: from.take(), results: std::mem::take(&mut results), thinking: false };
-            let ask = Ask { frame: Some(Arc::new(crate::frame::tests::flat(64, 36, 9))), size: (64, 36), link: Some(link), ..Ask::quick("点一下".into(), (false, false)) };
+        for (previous, effort) in [(None, "medium"), (Some("medium"), "low")] {
+            let link = Link { conn, from: from.take(), results: std::mem::take(&mut results), thinking: false, previous };
+            let ask = Ask { frame: Some(Arc::new(crate::frame::tests::flat(64, 36, 9))), size: (64, 36), link: Some(link), effort: Some(effort), ..Ask::quick("点一下".into(), (false, false)) };
             let hold = ledger.hold("gpt-6.1-terra", "fast", 1).unwrap();
             vision
                 .ask(ask, hold, |_, e| match e {
@@ -818,6 +891,10 @@ mod tests {
         let (a, b) = (got.recv().await.unwrap(), got.recv().await.unwrap());
         assert!(a["tools"][0]["type"] == "namespace" && a["service_tier"] == "priority" && a.get("previous_response_id").is_none());
         assert_eq!((&b["previous_response_id"], &b["input"][0]["type"]), (&json!("r1"), &json!("function_call_output")));
+        for (request, expected) in [(&a, "medium"), (&b, "low")] {
+            assert!(request["input"].as_array().unwrap().iter().all(|v| v["type"] != "configuration_update"));
+            assert_eq!(request["reasoning"]["effort"], expected);
+        }
         // a token that ends while the connection is open: the connection is given up, and a new one can be made
         assert!(vision.told(&json!({"type": "error", "status": 401, "error": {"code": "x"}})).is_ok() && line.number().is_none() && plan.stopped().is_none());
         drop((vision, line));

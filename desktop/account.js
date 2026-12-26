@@ -16,15 +16,24 @@ function parseProxyRule(rule){
   return ''
 }
 
+function isDirectHost(hostname){
+  return hostname==='api.deepseek.com'||hostname.endsWith('.deepseek.com')||hostname.endsWith('.cn')||hostname.endsWith('.volces.com')||hostname.endsWith('.bytedance.com')
+}
+
 async function envWithProxy(url,base=process.env,resolve=u=>require('electron').session.defaultSession.resolveProxy(u)){
   const env={...base}
   if(env.HTTPS_PROXY||env.https_proxy||env.ALL_PROXY||env.all_proxy)return env
   try{
+    const host=new URL(url).hostname
+    if(isDirectHost(host)){
+      env.SAYHAND_API_ROUTE='DIRECT'
+      return env
+    }
     const api=await resolve(url)
     if(!api)return env
     const proxy=parseProxyRule(api)
     env.SAYHAND_API_ROUTE=proxy||'DIRECT'
-    if(new URL(url).hostname==='api.openai.com'){
+    if(host==='api.openai.com'){
       const auth=await resolve('https://auth.openai.com')
       env.SAYHAND_AUTH_ROUTE=parseProxyRule(auth)||'DIRECT'
     }

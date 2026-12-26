@@ -119,6 +119,10 @@ function modelName(){
 }
 desk.on((k,t)=>{
   if(k==='hint'&&!live)modelName()
+  if(k==='reasoning'){
+    if(live)$('small').textContent='实控 · '+t
+    return
+  }
   if(k==='listen')return listen(t)
   if(k==='off'||k==='connecting'){
     live=k==='connecting'

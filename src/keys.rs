@@ -33,18 +33,19 @@ pub fn vk(name: &str) -> Option<u16> {
         "printscreen" | "prtsc" => 0x2C,
         "apps" | "menu" | "contextmenu" => 0x5D,
         "pause" | "break" => 0x13,
+        "capslock" | "caps_lock" | "caps" => 0x14,
         "scrolllock" | "scroll_lock" => 0x91,
-        "plus" | "=" => 0xBB,
-        "minus" | "-" => 0xBD,
-        "," => 0xBC,
-        "." => 0xBE,
-        "/" => 0xBF,
-        ";" => 0xBA,
-        "`" => 0xC0,
-        "[" => 0xDB,
-        "\\" => 0xDC,
-        "]" => 0xDD,
-        "'" => 0xDE,
+        "plus" | "equal" | "equals" | "=" => 0xBB,
+        "minus" | "hyphen" | "-" => 0xBD,
+        "comma" | "," => 0xBC,
+        "period" | "dot" | "." => 0xBE,
+        "slash" | "forwardslash" | "/" => 0xBF,
+        "semicolon" | ";" => 0xBA,
+        "`" | "grave" | "backquote" | "backtick" | "tilde" | "~" => 0xC0,
+        "bracketleft" | "lbracket" | "[" => 0xDB,
+        "backslash" | "\\" => 0xDC,
+        "bracketright" | "rbracket" | "]" => 0xDD,
+        "quote" | "apostrophe" | "'" => 0xDE,
         _ => {
             let b = name.as_bytes();
             match b {
@@ -146,6 +147,7 @@ mod tests {
         assert_eq!(Combo::parse("win").unwrap().keys, vec![WIN]);
         assert_eq!(Combo::parse("f12").unwrap().keys, vec![0x7B]);
         assert_eq!(Combo::parse("ctrl++").unwrap().keys, vec![CTRL, 0xBB]);
+        assert_eq!(Combo::parse("ctrl+grave").unwrap().keys, vec![CTRL, 0xC0]);
         assert_eq!((pretty("ctrl+alt+f9"), modifier_names(5)), ("Ctrl+Alt+F9".into(), "Ctrl、Shift".into()));
         assert_eq!(Combo::parse("win+r").unwrap().keys, vec![WIN, b'R' as u16]);
         assert!(Combo::parse("ctrl+banana").is_err());

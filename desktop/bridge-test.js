@@ -10,6 +10,7 @@ p.stderr.pipe(process.stderr)
 require('node:readline').createInterface({input:p.stdout}).on('line',line=>{
  if(line==='@desktop-ready'){
    ready=true
+   p.stdin.write('{"prepare":true}\n')
    p.stdin.write(JSON.stringify('停止')+'\n')
  }
  if(line.includes('输入：停止')){got=true;p.stdin.end()}

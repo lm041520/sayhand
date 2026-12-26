@@ -122,6 +122,7 @@ const CONFIRMED: &str = "the user confirmed; do exactly this step now, once";
 const STOPPED: &str = "The user stopped this before it was finished.";
 
 pub enum Ev {
+    Prepare,
     Desktop(String),
     Listen(u64, ListenEv),
     Model(u64, (u32, u32), ModelEv),
@@ -341,6 +342,14 @@ impl Task {
     fn prompt(&self, screens: &str, seen: &Seen) -> String {
         let mut s = if screens.is_empty() { String::new() } else { format!("{screens}\n") };
         s += &self.said("What the user has said in this task", &self.heard);
+        let anchors: Vec<&str> = self.steps.iter().filter(|st| st.aside()).map(|st| st.text.as_str()).collect();
+        if !anchors.is_empty() {
+            s += "Current plan and notes (keep following this until every part of the user's request is done):";
+            for a in anchors {
+                s += &format!("\n- {a}");
+            }
+            s.push('\n');
+        }
         s += "Steps so far:";
         if self.steps.is_empty() {
             s += " none";
@@ -421,6 +430,7 @@ impl Task {
 /// How things stood when a question was asked. What has come since then is news to whoever goes on from its answer.
 #[derive(Clone)]
 struct Known {
+    effort: Option<&'static str>,
     task: u64,
     heard: usize,
     steps: usize,
@@ -834,10 +844,12 @@ impl Agent {
         if self.opts.autostart {
             self.open_session();
         }
-        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+        let desktop_pipe = std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+        if desktop_pipe {
             if self.session.is_none() { return; }
             println!("@desktop-ready");
         }
+        let mut last_warm = Instant::now();
         let ctrl_c = tokio::signal::ctrl_c();
         tokio::pin!(ctrl_c);
         // Windows allows a few seconds for this, enough to let go of everything and book the costs
@@ -850,6 +862,13 @@ impl Agent {
                 },
                 _ = tick.tick() => {
                     self.on_tick();
+                    if desktop_pipe && last_warm.elapsed() >= Duration::from_secs(25) {
+                        last_warm = Instant::now();
+                        if self.session.as_ref().is_some_and(|s| s.up) && self.flights.is_empty() {
+                            let v = self.vision.clone();
+                            tokio::spawn(async move { v.warm().await });
+                        }
+                    }
                     if let Some(max) = self.opts.once {
                         let idle = self.flights.is_empty() && self.acting.is_none() && self.look.is_none() && !self.listening() && self.put_off.is_none() && self.task.touched.elapsed() > Duration::from_secs(4);
                         let over = self.wav_ended.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) && idle && self.confirm.is_none();
@@ -909,6 +928,19 @@ impl Agent {
             Ev::Track(n) => self.on_track(n),
             Ev::Written(id, words, left) => self.on_written(id, words, left),
             Ev::Typed(t) => self.on_typed(t),
+            Ev::Prepare => {
+                // Interim speech can warm the local encoder, never submit a request.
+                if self.session.as_ref().is_some_and(|s| s.up) && self.confirm.is_none()
+                    && self.flights.is_empty() && !self.halted && self.paused.is_none()
+                    && let Some(line) = self.line()
+                    && let Some(f) = self.picture()
+                {
+                    let cache = line.pictures.clone();
+                    let size = self.vision.size(&f, self.vision.case.small && line.number().is_some() && !self.sharp);
+                    let quality = self.vision.quality;
+                    tokio::task::spawn_blocking(move || { let _ = cache.get(&f, quality, size); });
+                }
+            }
             Ev::Desktop(t) => {
                 // Never turn ambient speech into approval or reopen a closed session.
                 if self.session.is_some() && self.confirm.is_none() && Instant::now() >= self.deaf_until {
@@ -1340,6 +1372,19 @@ impl Agent {
         self.vision.line.as_ref().filter(|_| self.cfg.model.session && usable)
     }
 
+    fn desktop_effort(&self, quick: bool) -> Option<(&'static str, &'static str)> {
+        if self.cfg.provider.name != "openai" { return None; }
+        let policy = crate::reasoning::desktop()?;
+        let task = &self.task;
+        let recent = task.steps.iter().rev().filter(|s| !s.aside() && !s.result.is_empty() && !s.result.starts_with("skipped"));
+        let failures = recent.clone().take_while(|s| s.result.starts_with("failed")).count();
+        let mut last = recent.take(3);
+        let stalled = last.next().is_some_and(|s| s.unmoved && last.filter(|x| x.unmoved && x.text == s.text).count() == 2);
+        let (level, why) = policy.choose(task.heard.lines().last().unwrap_or(""), task.led < task.heard.len(),
+            failures, stalled, quick);
+        Some((level.name(), why))
+    }
+
     fn ask(&mut self, why: &'static str) {
         let looks = after_marks(why);
         if self.session.is_none() || self.paused.is_some() && !looks || self.confirm.is_some() {
@@ -1368,7 +1413,10 @@ impl Agent {
             l.open();
             l.number()
         });
-        if self.head.as_ref().is_some_and(|h| Some(h.at.conn) != conn || h.tokens > self.cfg.provider.keep_tokens) {
+        // Protect active zoom (look_closer) so the model doesn't lose context right before clicking the enlarged target.
+        let zooming = self.closer.is_some() || self.sharp;
+        let limit = if zooming { self.cfg.provider.keep_tokens.saturating_add(6000) } else { self.cfg.provider.keep_tokens };
+        if self.head.as_ref().is_some_and(|h| Some(h.at.conn) != conn || h.tokens > limit) {
             self.begin_anew("too long, or the connection is a new one");
         }
         let several = self.view.displays().len() > 1;
@@ -1409,13 +1457,17 @@ impl Agent {
             self.task.checked = acts;
             self.log.ev("long", json!({"acts": acts - self.task.spoken.1, "s": self.task.spoken.0.elapsed().as_secs()}));
         }
-        let retry = self.task.trouble >= 2 && self.cfg.provider.name == "deepseek"
+        let recent_fail = self.task.steps.iter().rev().find(|s| !s.aside() && !s.result.is_empty() && !s.result.starts_with("skipped"))
+            .is_some_and(|s| s.result.starts_with("failed") || s.unmoved);
+        let retry = (self.task.trouble >= 2 || recent_fail) && self.cfg.provider.name == "deepseek"
             && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
-        let think = (self.task.think || retry) && !looks && !matches!(why, "hedge" | "meanwhile") && self.cfg.provider.think != "none";
+        let route = self.desktop_effort(false);
+        let effort = route.map(|r| r.0);
+        let think = effort.map_or_else(|| (self.task.think || retry) && !looks && !matches!(why, "hedge" | "meanwhile") && self.cfg.provider.think != "none", |e| matches!(e, "medium" | "high"));
         let id = self.next_id();
         let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), sharp: !small || self.cfg.provider.small_height == FULL, page: self.pages.newest(), back: !back.is_empty(), think };
-        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "screen": frame.display + 1, "think": think,
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), sharp: !small || self.cfg.provider.small_height == FULL, page: self.pages.newest(), back: !back.is_empty(), think, effort };
+        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "screen": frame.display + 1, "think": think, "effort": effort, "route": route.map(|r| r.1),
             "line": conn, "from": self.head.as_ref().map(|h| h.flight), "tokens": self.head.as_ref().map(|h| h.tokens)}));
         let layout = displays::layout(&self.view.displays(), frame.display);
         let mut text = match &self.head {
@@ -1432,9 +1484,10 @@ impl Agent {
             conn,
             from: self.head.as_ref().map(|h| h.at.clone()),
             results: self.head.as_ref().map_or(vec![], |h| self.results(h)),
+            previous: self.head.as_ref().and_then(|h| h.known.effort),
             thinking: self.head.as_ref().is_some_and(|h| h.known.think),
         });
-        self.launch(id, why, Ask { frame: Some(frame), back, text, marks: (false, false), views, think, size, link }, hold, basis, known);
+        self.launch(id, why, Ask { frame: Some(frame), back, text, marks: (false, false), views, think, effort, size, link }, hold, basis, known);
     }
 
     /// Parts of the screen that go along enlarged: what the model wanted to see, the place it has pressed without anything happening there,
@@ -1469,7 +1522,10 @@ impl Agent {
         if let Some(answers) = long {
             note("long", &[("answers", answers as u64), ("minutes", self.task.spoken.0.elapsed().as_secs().div_ceil(60))]);
         }
-        if self.task.only_looked >= ONLY_LOOKING {
+        let desktop_pipe = std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+        let look_limit = if desktop_pipe { 3 } else { ONLY_LOOKING };
+        let warn_zoom = desktop_pipe && self.task.only_looked >= look_limit;
+        if self.task.only_looked >= look_limit {
             note("only_looking", &[("answers", self.task.only_looked as u64)]);
         }
         if why == "screen" && self.task.screen_waits > WAIT_LOOKS {
@@ -1486,6 +1542,9 @@ impl Agent {
         if think {
             say!("… 规划中");
             note("think", &[]);
+        }
+        if warn_zoom {
+            text += "\n已经看过局部放大图了，不要继续重复调用 look_closer 放大同一区域；请直接按最新整屏截图坐标点击，或改用键盘快捷键推进。";
         }
         text
     }
@@ -1765,14 +1824,21 @@ impl Agent {
             self.flights.remove(&old);
         }
         let id = self.next_id();
-        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), sharp: true, page: 0, back: false, think: false };
+        let route = self.desktop_effort(true);
+        let effort = route.map(|r| r.0);
+        let known = Known { effort, task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), sharp: true, page: 0, back: false, think: false };
         let basis = Basis { frame, foreground: self.foreground(), marks: seen.rev, insist: false };
-        self.log.ev("ask", json!({"id": id, "why": "quick", "heard": self.task.heard.chars().count(), "images": 0}));
+        self.log.ev("ask", json!({"id": id, "why": "quick", "effort": effort, "route": route.map(|r| r.1), "heard": self.task.heard.chars().count(), "images": 0}));
         let text = self.task.quick_prompt() + &Self::quick_marks(&seen);
-        self.launch(id, "quick", Ask::quick(text, marks), hold, basis, known);
+        let mut ask = Ask::quick(text, marks);
+        ask.effort = effort;
+        self.launch(id, "quick", ask, hold, basis, known);
     }
 
     fn launch(&mut self, id: u64, why: &'static str, ask: Ask, hold: Hold, basis: Basis, known: Known) {
+        if let Some(level) = ask.effort.filter(|_| ask.frame.is_some()) {
+            println!("@reasoning {level}");
+        }
         let (quick, think, lined) = (ask.frame.is_none(), ask.think, ask.link.is_some());
         let (vision, tx) = (self.vision.clone(), self.tx.clone());
         let h = tokio::spawn(async move { vision.ask(ask, hold, |size, e| drop(tx.send(Ev::Model(id, size, e)))).await });
@@ -1808,10 +1874,15 @@ impl Agent {
         let mine = self.acting.as_ref().is_none_or(|a| a.flight == id && a.running.is_none() && self.marking.is_some());
         let Some(f) = self.flights.get_mut(&id) else {
             // given up before its end, but the conversation can go on from it
-            if let ModelEv::End { calls, tokens, place, .. } = e
-                && let Some(known) = self.tails.remove(&id)
-            {
-                self.adopt(id, known, place, calls, tokens);
+            if let ModelEv::End { calls, tokens, place, .. } = e {
+                if let Some(known) = self.tails.remove(&id) {
+                    self.adopt(id, known, place, calls, tokens);
+                } else if let Some(p) = place
+                    && self.vision.line.as_ref().is_some_and(|l| l.single())
+                    && self.head.as_ref().is_some_and(|h| h.at.conn == p.conn && h.flight < id)
+                {
+                    self.begin_anew("superseded");
+                }
             }
             return;
         };
@@ -1967,6 +2038,11 @@ impl Agent {
                 }
                 if f.won {
                     self.adopt(id, f.known.clone(), place, calls, tokens);
+                } else if let Some(p) = place
+                    && self.vision.line.as_ref().is_some_and(|l| l.single())
+                    && self.head.as_ref().is_some_and(|h| h.at.conn == p.conn && h.flight < id)
+                {
+                    self.begin_anew("superseded");
                 }
                 self.account(&f, usd);
                 self.flight_over(id, waits, Some(&f.basis.frame));
@@ -1982,13 +2058,16 @@ impl Agent {
             ModelEv::Failed(err) => {
                 self.log.ev("ask_failed", json!({"id": id, "ms": ms, "error": err}));
                 say!("模型请求失败：{err}");
+                let lost_prev = err.contains("previous_response_not_found");
                 let (quick, looks, lined) = self.flights.remove(&id).map_or((false, false, false), |f| (f.quick, f.looks(), f.abort.is_none()));
                 if lined {
                     // what is still there of the conversation is not certain, so the next question tells everything again
                     self.begin_anew("failed");
-                    (self.line_failures, self.line_failed) = (self.line_failures + 1, Instant::now());
-                    if self.line_failures == LINE_FAILURES {
-                        say!("长连接不可用，改用单次请求");
+                    if !lost_prev {
+                        (self.line_failures, self.line_failed) = (self.line_failures + 1, Instant::now());
+                        if self.line_failures == LINE_FAILURES {
+                            say!("长连接不可用，改用单次请求");
+                        }
                     }
                 }
                 if (quick || looks) && self.marking.as_ref().is_none_or(|m| m.flight != id) {
@@ -2497,7 +2576,14 @@ impl Agent {
     }
 
     /// `row`: comes right after another step of the same answer.
-    fn begin(&mut self, action: Action, call: String, row: bool) {
+    fn begin(&mut self, mut action: Action, call: String, row: bool) {
+        if let Action::Pause { ms } = &mut action
+            && *ms > 3000
+            && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some()
+            && !["秒", "分钟", "等一会", "等会", "暂停"].iter().any(|w| self.task.heard.contains(w))
+        {
+            *ms = 2500;
+        }
         self.counter += 1;
         let id = self.counter as usize;
         let Some(a) = &mut self.acting else { return };
@@ -2969,12 +3055,13 @@ impl Agent {
         if free && quiet > REST_FOR && self.task.touched.elapsed() > REST_FOR && self.head.as_ref().is_some_and(|h| h.tokens > long) {
             self.begin_anew("at rest");
         }
+        let done_clear = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() { Duration::from_secs(12) } else { DONE_CLEAR };
         if self.confirm.is_some() {
             // the question stays until it is answered; only talk that has nothing to do with it goes
             if quiet > CHATTER_CLEAR && self.task.heard.len() > self.task.meant {
                 self.forget_talk();
             }
-        } else if self.task.finished.is_some_and(|t| t.elapsed() > DONE_CLEAR) && quiet > DONE_CLEAR && free {
+        } else if self.task.finished.is_some_and(|t| t.elapsed() > done_clear) && quiet > done_clear && free {
             self.end_task("完成");
         } else if !self.task.engaged && !self.task.heard.is_empty() && quiet > CHATTER_CLEAR && free {
             // talk that was not meant for us is forgotten and never sent to the vision model
@@ -3028,10 +3115,15 @@ impl Agent {
             });
         }
         // a request without any output for too long gets a twin; whichever answers first counts
-        let hedge = Duration::from_millis(self.cfg.model.hedge_ms);
+        let mut hedge = Duration::from_millis(self.cfg.model.hedge_ms);
+        static DESKTOP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some());
+        if *DESKTOP && self.cfg.model.hedge_ms == 2500 {
+            hedge = Duration::from_millis(if self.line().and_then(|l| l.number()).is_some() { 3500 } else { 4500 });
+        }
+        let racing = self.flights.values().any(|f| f.why == "hedge" && !f.used);
         // one that can be heard thinking is not late
         let (ponders, heard) = (self.cfg.provider.ponders(), self.vision.lenient());
-        let late = self.flights.values_mut().filter(|f| !f.quick && !f.think && !ponders && !f.looks() && !f.got && !f.hedged && if heard { f.heard_of } else { f.t0 }.elapsed() > hedge).map(|f| f.hedged = true).count();
+        let late = self.flights.values_mut().filter(|f| !racing && f.why != "hedge" && !f.used && !f.quick && !f.think && !ponders && !f.looks() && !f.got && !f.hedged && if heard { f.heard_of } else { f.t0 }.elapsed() > hedge).map(|f| f.hedged = true).count();
         if late > 0 && self.acting.is_none() {
             self.ask("hedge");
         }

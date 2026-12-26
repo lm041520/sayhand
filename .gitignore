@@ -18,3 +18,4 @@ __pycache__/
 /desktop/node_modules/
 /desktop/runtime/
 /desktop/bin/
+/*.zip

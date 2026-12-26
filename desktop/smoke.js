@@ -23,8 +23,20 @@ app.whenReady().then(async()=>{
  const layout=await run(win,"(()=>{const p=document.querySelector('#providers');return [p.scrollHeight,p.clientHeight,document.querySelector('#model').options.length,document.querySelector('#signed').textContent]})()")
  await wait(600); const modelView=await win.webContents.capturePage()
  fs.writeFileSync(path.join(__dirname,'bin','models.png'),modelView.toPNG())
+ const policyTest=await run(win,`(()=>{
+   const el=id=>document.getElementById(id)
+   const choose=(id,value)=>{el(id).value=value;el(id).dispatchEvent(new Event('change'))}
+   choose('mode','high')
+   if(!el('advanced').hidden)return false
+   choose('mode','auto')
+   el('advanced').click()
+   choose('max','low')
+   choose('min','medium')
+   return !el('limits').hidden&&el('max').value==='medium'
+ })()`)
+ if(!policyTest)throw Error('policy controls')
  const audio=await run(orb,"(async()=>{let ac=new AudioContext({sampleRate:16000});await ac.audioWorklet.addModule('pcm.js');let w=new AudioWorkletNode(ac,'pcm'),o=ac.createOscillator();o.connect(w).connect(ac.destination);o.start();await ac.resume();let n=await new Promise(r=>{w.port.onmessage=e=>r(e.data.byteLength);setTimeout(()=>r(0),3000)});await ac.close();return n})()")
- fs.writeFileSync(path.join(__dirname,'bin','smoke.json'),JSON.stringify({audio,errors,layout}))
+ fs.writeFileSync(path.join(__dirname,'bin','smoke.json'),JSON.stringify({audio,errors,layout,policyTest}))
  app.quit()
 }).catch(e=>{fs.writeFileSync(path.join(__dirname,'bin','smoke.json'),String(e));app.quit()})
 

@@ -261,7 +261,8 @@ impl Frame {
         }
         let src = ImageRef::new(self.w, self.h, &self.bgra, PixelType::U8x4)?;
         let mut dst = Image::new(w, h, PixelType::U8x4);
-        Resizer::new().resize(&src, &mut dst, &ResizeOptions::new().use_alpha(false))?;
+        Resizer::new().resize(&src, &mut dst, &ResizeOptions::new().use_alpha(false)
+            .resize_alg(fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::CatmullRom)))?;
         Ok(dst.into_vec().into())
     }
 

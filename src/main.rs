@@ -29,11 +29,13 @@ mod overlay;
 mod phrases;
 mod pointer_lease;
 mod prompts;
+mod reasoning;
 mod sim;
 mod track;
 mod transcriber;
 mod ui;
 mod vision;
+mod ws_transport;
 mod wincrypt;
 
 use agent::{Agent, Ev, Hearing, Opts, Parts};
@@ -459,7 +461,9 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
         std::thread::spawn(move || {
             use std::io::BufRead;
             for line in std::io::stdin().lock().lines().map_while(|r| r.ok()) {
-                if let Ok(t) = serde_json::from_str::<String>(&line) {
+                if line == r#"{"prepare":true}"# {
+                    if pipe.send(Ev::Prepare).is_err() { break; }
+                } else if let Ok(t) = serde_json::from_str::<String>(&line) {
                     if pipe.send(Ev::Desktop(t)).is_err() { break; }
                 }
             }
@@ -503,6 +507,7 @@ async fn main() -> Result<()> {
         }
     }
     if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+        cfg.screen.stop_button = false;
         if let Ok(model) = std::env::var("SAYHAND_DESKTOP_MODEL") {
             cfg.provider.model = model;
         }

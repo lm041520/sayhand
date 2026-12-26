@@ -12,6 +12,7 @@ const samples=new Int16Array([0,32767,-32768,-1,0]).subarray(1,4)
 const {pcmBytes}=require('./asr')
 assert.equal(pcmBytes(samples).toString('hex'),'ff7f0080ffff')
 assert.equal(pcmBytes(new Int16Array(1600)).length,3200)
+assert.equal(pcmBytes(new Int16Array(640)).length,1280)
 const seen=[]
 const send=collector((t,done)=>{if(done)seen.push(t)})
 const one={text:'打开',end_time:800,definite:false}
@@ -36,6 +37,9 @@ async function testRouting(){
   const split=await envWithProxy('https://api.openai.com',{},resolve)
   assert.equal(split.SAYHAND_API_ROUTE,'DIRECT')
   assert.equal(split.SAYHAND_AUTH_ROUTE,'http://localhost:7897')
+  const directCn=await envWithProxy('https://api.deepseek.com',{},async()=>'PROXY 127.0.0.1:7897')
+  assert.equal(directCn.SAYHAND_API_ROUTE,'DIRECT')
+  assert.equal(directCn.HTTPS_PROXY,undefined)
   const manual={HTTPS_PROXY:'http://localhost:8080'}
   assert.deepEqual(await envWithProxy('https://api.openai.com',manual,resolve),manual)
   console.log('Route priority, split domains and screen bounds: OK')

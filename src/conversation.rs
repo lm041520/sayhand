@@ -1,5 +1,5 @@
 //! One long conversation with the model, over a WebSocket that stays open. Nothing of it is stored at OpenAI (`store: false`):
-//! an answer can be gone on from only as long as this connection lives. Several questions can be under way at a time, each on a lane of
+//! an answer can be gone on from only as long as this connection lives. On servers supporting stream IDs, several questions can use lanes of
 //! its own; the newest answer of a lane is the one that can be gone on from.
 //!
 //! DeepSeek has nothing like that: it remembers nothing, and there is no connection to keep. There every question is a request of its own
@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use reqwest::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
 
-/// OpenAI answers at most sixteen questions at a time on one connection.
+/// Maximum lanes for servers supporting stream IDs.
 const LANES: usize = 16;
 /// OpenAI closes a connection after an hour. A new one is opened a little earlier, when nothing is under way.
 const OLD: Duration = Duration::from_secs(55 * 60);
@@ -68,6 +68,7 @@ pub struct Line {
     log: Log,
     /// Set for a service that remembers nothing.
     http: Option<reqwest::Client>,
+    pub(crate) pictures: Arc<crate::vision::PictureCache>,
     state: Arc<Mutex<State>>,
 }
 
@@ -85,12 +86,17 @@ fn last(kind: &str) -> bool {
 impl Line {
     /// `url`: the address for ordinary requests.
     pub fn new(url: &str, auth: Auth, log: Log) -> Self {
-        Self { url: url.replacen("http", "ws", 1), auth, log, http: None, state: Arc::default() }
+        Self { url: url.replacen("http", "ws", 1), auth, log, http: None, pictures: Arc::default(), state: Arc::default() }
     }
 
     /// For a service that remembers nothing.
     pub fn telling_all(url: &str, auth: Auth, log: Log, http: reqwest::Client) -> Self {
-        Self { url: url.into(), auth, log, http: Some(http), state: Arc::default() }
+        Self { url: url.into(), auth, log, http: Some(http), pictures: Arc::default(), state: Arc::default() }
+    }
+
+    // OpenAI rejects stream_id. Never let two untagged answers share one socket.
+    pub(crate) fn single(&self) -> bool {
+        self.url.starts_with("wss://api.openai.com/")
     }
 
     /// The number of the connection, if there is one that can be used now.
@@ -101,6 +107,9 @@ impl Line {
         }
         if s.lanes.is_empty() && s.born.is_some_and(|b| b.elapsed() > OLD) {
             (s.out, s.born) = (None, None);
+        }
+        if self.single() && !s.lanes.is_empty() {
+            return None; // Build a complete independent HTTP request while busy.
         }
         s.out.as_ref().map(|_| s.number)
     }
@@ -130,7 +139,7 @@ impl Line {
         let connect = async {
             let (mut req, auth) = (self.url.as_str().into_client_request()?, self.auth.header().await?);
             req.headers_mut().insert(AUTHORIZATION, auth.clone());
-            let c = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async(req)).await.context("连接超时")?;
+            let c = tokio::time::timeout(Duration::from_secs(10), crate::ws_transport::connect(req)).await.context("连接超时")?;
             if let (Err(tungstenite::Error::Http(r)), Some(p)) = (&c, self.auth.plan())
                 && r.status() == 401
             {
@@ -179,7 +188,7 @@ impl Line {
             match m {
                 Message::Text(t) => {
                     if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                        self.pass_on(v);
+                        self.pass_on(number, v);
                     }
                 }
                 Message::Close(c) => break c.map_or(Ok(()), |c| Err(anyhow::anyhow!("{} {}", c.code, c.reason))),
@@ -210,8 +219,9 @@ impl Line {
         }
     }
 
-    fn pass_on(&self, v: Value) {
+    fn pass_on(&self, number: u64, v: Value) {
         let (kind, mut s) = (v["type"].as_str().unwrap_or("").to_string(), self.state.lock().unwrap());
+        if s.number != number { return; }
         // an error may come without a name; it can only be about the one question there is, or about all of them
         let lanes: Vec<String> = match v["stream_id"].as_str() {
             Some(l) => vec![l.into()],
@@ -307,6 +317,9 @@ impl Line {
         }
         let mut s = self.state.lock().unwrap();
         let out = s.out.clone().filter(|_| s.number == number).context("长连接已断开")?;
+        if self.single() && !s.lanes.is_empty() {
+            bail!("WebSocket busy");
+        }
         let mut lanes = (s.turn..s.turn + LANES).map(|i| (i, format!("lane-{}", i % LANES)));
         let Some((i, lane)) = lanes.find(|(_, l)| !s.lanes.contains_key(l) && not != Some(l)) else {
             bail!("并发请求过多");
@@ -317,7 +330,9 @@ impl Line {
         drop(s);
         let b = body.as_object_mut().context("请求格式错误")?;
         b.insert("type".into(), json!("response.create"));
-        b.insert("stream_id".into(), json!(lane));
+        if !self.single() {
+            b.insert("stream_id".into(), json!(lane));
+        }
         b.remove("stream");
         out.send(body.to_string()).ok().context("长连接已断开")?;
         Ok(Answer { lane, events })
@@ -378,6 +393,24 @@ pub mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("no connection");
+    }
+
+    #[test]
+    fn openai_answers_without_stream_ids_stay_isolated() {
+        let dir = std::env::temp_dir().join(format!("sayhand-single-{}", std::process::id()));
+        let l = Line::new("https://api.openai.com/v1/responses", Auth::Key(crate::key::Key::fake("test")), Log::open(&dir, true).unwrap());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        l.state.lock().unwrap().out = Some(tx);
+        let n = l.number().unwrap();
+        let mut first = l.ask(n, json!({"input":"test"}), None).unwrap();
+        let q: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert!(q.get("stream_id").is_none());
+        assert!(l.number().is_none() && l.ask(n, json!({}), None).is_err());
+        l.pass_on(n+1, json!({"type":"response.completed"}));
+        assert!(first.events.try_recv().is_err());
+        l.pass_on(n, json!({"type":"response.completed"}));
+        assert!(first.events.try_recv().is_ok());
+        assert_eq!(l.number(), Some(n));
     }
 
     #[tokio::test]

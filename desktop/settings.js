@@ -17,6 +17,26 @@ document.onkeydown=e=>{
   if(e.key==='Escape')desk.action('dismiss')
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();$('#save').click()}
 }
+const levels=['none','low','medium','high']
+for(const id of ['#mode','#min','#max']){
+  levels.forEach((l,i)=>$(id).add(new Option(['关闭 · none','低 · low','中 · medium','高 · high'][i],l)))
+}
+function limits(open){
+  $('#limits').hidden=!open
+  $('#advanced').setAttribute('aria-expanded',String(open))
+  $('#advanced').textContent=open?'收起规则 ▴':'调节范围与规则 ▾'
+  if(open)$('#limits').scrollIntoView({block:'nearest'})
+}
+$('#advanced').onclick=()=>limits($('#limits').hidden)
+$('#mode').onchange=()=>{
+  $('#advanced').hidden=$('#mode').value!=='auto'
+  if($('#advanced').hidden)limits(false)
+}
+$('#min').onchange=()=>{if($('#min').selectedIndex>$('#max').selectedIndex)$('#max').value=$('#min').value}
+$('#max').onchange=()=>{if($('#max').selectedIndex<$('#min').selectedIndex)$('#min').value=$('#max').value}
+function policy(){
+  return [$('#mode').value,$('#min').value,$('#max').value,+$('#retry').checked,+$('#fast').checked].join(',')
+}
 let gpt=false,signed=false,busy=true
 const list=$('#model'),msg=$('footer span')
 function render(){
@@ -41,6 +61,13 @@ desk.profile().then(async p=>{
       $('#'+key).placeholder='已配置 · 输入新密钥可替换'
     }
   }
+  const [mode,min,max,retry,fast]=p.policy.split(',')
+  $('#mode').value=mode
+  $('#min').value=min
+  $('#max').value=max
+  $('#retry').checked=retry==='1'
+  $('#fast').checked=fast==='1'
+  $('#mode').onchange()
   gpt=p.model!=='deepseek-flash'
   if(gpt)list.replaceChildren(new Option(p.model,p.model,true,true))
   render()
@@ -62,7 +89,7 @@ $('#save').onclick=async()=>{
   msg.className=''
   try{
     if(gpt&&(!signed||!list.value)){msg.textContent='请先登录并选择 ChatGPT 模型';msg.className='err';return}
-    const ok=await desk.save({model:gpt?list.value:'deepseek-flash',voice:$('#voice').value,brain:$('#brain').value,clear:$('#clear').checked,
+    const ok=await desk.save({policy:policy(),model:gpt?list.value:'deepseek-flash',voice:$('#voice').value,brain:$('#brain').value,clear:$('#clear').checked,
       mic:$('#mic').value,pause:$('#pause').value,top:$('#top').checked})
     if(ok)desk.action('dismiss')
     else{msg.textContent='请先结束会话';msg.className='err'}
