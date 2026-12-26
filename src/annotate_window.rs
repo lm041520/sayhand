@@ -170,9 +170,14 @@ impl D2 {
                     Draw::Text { area: [x0, y0, x1, y1], text, font, pad, center, color, plate, alpha } => {
                         if let Some(p) = plate {
                             let radius = (pad.1 * 1.25).min((y1 - y0) / 2.0);
-                            brush.SetColor(&rgba(*p, 0.92 * alpha));
+                            brush.SetColor(&rgba(*p, 0.98 * alpha));
                             let rect = D2D_RECT_F { left: *x0, top: *y0, right: *x1, bottom: *y1 };
                             t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }, &brush);
+                            if *p == crate::annotate::PLATE {
+                                let border = D2D_RECT_F { left: x0 + 0.8, top: y0 + 0.8, right: x1 - 0.8, bottom: y1 - 0.8 };
+                                brush.SetColor(&rgba(Rgb(185, 199, 229), *alpha));
+                                t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: border, radiusX: radius, radiusY: radius }, &brush, 1.5, None);
+                            }
                         }
                         if text.is_empty() {
                             continue;
@@ -295,7 +300,9 @@ impl Canvas {
     pub fn new() -> Result<Self> {
         let (marks, button) = (Sheet::new()?, Sheet::new()?);
         // if this is refused, the model sees a small cross now and then
-        let _ = unsafe { SetWindowDisplayAffinity(button.hwnd, WDA_EXCLUDEFROMCAPTURE) };
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_none() {
+            let _ = unsafe { SetWindowDisplayAffinity(button.hwnd, WDA_EXCLUDEFROMCAPTURE) };
+        }
         Ok(Self { d2: D2::new()?, marks, button })
     }
 }
@@ -339,14 +346,14 @@ fn pill(bar: &Bar, m: &impl Measure) -> (Vec<Draw>, P, Option<Rf>) {
     let mut out = vec![
         // a light edge keeps it visible on something dark
         plate([0.0, 0.0, w, h], Rgb(150, 150, 156), 0.5),
-        plate([k, k, w - k, h - k], Rgb(40, 42, 48), 1.0),
-        text(side, tw, &bar.text, if bar.stop { Rgb(190, 192, 198) } else { Rgb(255, 255, 255) }),
+        plate([k, k, w - k, h - k], Rgb(249, 251, 255), 1.0),
+        text(side, tw, &bar.text, Rgb(39, 52, 80)),
     ];
     if bar.stop {
         let (x, y) = (line + 12.0 * k + s, h / 2.0);
-        out.push(Draw::Fill { rect: [line, h * 0.28, line + k.max(1.0), h * 0.72], ellipse: false, color: Rgb(110, 112, 118), alpha: 1.0 });
-        out.push(Draw::Fill { rect: [x - s, y - s, x + s, y + s], ellipse: false, color: Rgb(255, 255, 255), alpha: 1.0 });
-        out.push(text(word, sw, STOP, Rgb(255, 255, 255)));
+        out.push(Draw::Fill { rect: [line, h * 0.28, line + k.max(1.0), h * 0.72], ellipse: false, color: Rgb(205, 213, 230), alpha: 1.0 });
+        out.push(Draw::Fill { rect: [x - s, y - s, x + s, y + s], ellipse: false, color: Rgb(201, 55, 78), alpha: 1.0 });
+        out.push(text(word, sw, STOP, Rgb(179, 37, 64)));
     }
     (out, (w, h), bar.stop.then_some([line, 0.0, w, h]))
 }
@@ -360,7 +367,9 @@ pub struct Pill {
 impl Pill {
     pub fn new() -> Result<Self> {
         let sheet = Sheet::new()?;
-        unsafe { SetWindowDisplayAffinity(sheet.hwnd, WDA_EXCLUDEFROMCAPTURE)? };
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_none() {
+            unsafe { SetWindowDisplayAffinity(sheet.hwnd, WDA_EXCLUDEFROMCAPTURE)? };
+        }
         Ok(Self { d2: D2::new()?, sheet })
     }
 
@@ -436,6 +445,24 @@ mod tests {
         let mut under = vec![255u8; 100 * 50 * 4];
         d.layer(&draws, [0.0, 0.0, 400.0, 300.0]).unwrap().onto(&mut under, 100, (30, 210));
         assert!(under[(22 * 100 + 13) * 4] < 90);
+    }
+
+    #[test]
+    fn light_reply_wraps_chinese() {
+        let mut d = D2::new().unwrap();
+        let text = "刚才手滑按到了正负号，算成了 -1998。已清掉重算：999 × 20 = 19,980，计算器上显示着。";
+        let (tw, th) = d.text(text, 20.0, 660.0);
+        assert!(th > 30.0 && tw < 670.0);
+        let area = [0.0, 0.0, tw + 45.0, th + 32.5];
+        let draws = [Draw::Text { area, text: text.into(), font: 20.0, pad: (22.5,16.25), center: false, color: Rgb(36,47,73), plate: Some(crate::annotate::PLATE), alpha: 1.0 }];
+        let (w,h) = (area[2].ceil() as usize+40,area[3].ceil() as usize+40);
+        let mut under = vec![255u8; w*h*4];
+        d.layer(&draws, area).unwrap().onto(&mut under,w as i32,(-20,-20));
+        assert!(under.iter().any(|v| *v < 90));
+        if let Ok(dir) = std::env::var("SAYHAND_PICTURES") {
+            under.as_chunks_mut::<4>().0.iter_mut().for_each(|p| *p = [p[2],p[1],p[0],255]);
+            image::save_buffer(format!("{dir}/reply.png"), &under,w as u32,h as u32,image::ColorType::Rgba8).unwrap();
+        }
     }
 
     #[test]

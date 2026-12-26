@@ -19,7 +19,7 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 
 /// The same violet as the second pointer.
 pub const INK: Rgb = Rgb(124, 92, 255);
-pub const PLATE: Rgb = Rgb(36, 32, 56);
+pub const PLATE: Rgb = Rgb(248, 250, 255);
 const WHITE: Rgb = Rgb(255, 255, 255);
 const BLACK: Rgb = Rgb(20, 20, 24);
 
@@ -396,6 +396,7 @@ impl Mark {
         let plate = look.plate.unwrap_or(auto);
         let color = look.color.unwrap_or(match plate {
             _ if lines => INK,
+            Some(PLATE) => Rgb(36, 47, 73),
             Some(p) => letters_on(p),
             None => WHITE,
         });
@@ -649,14 +650,14 @@ impl Mark {
     /// Font size and padding of the text, and the place it takes: its own corner, or the middle of its shape.
     fn text_area(&self, now: Instant, m: &dyn Measure) -> Option<(Rf, f32, P)> {
         let s = self.scale();
-        let mut font = FONT * s * self.size;
+        let mut font = (if self.is_text() { 16.0 } else { FONT }) * s * self.size;
         let old = now.saturating_duration_since(self.typed_at).as_secs_f32() < self.pace().0;
         // while the old words are being wiped they still need their room
         let measure = |font: f32, max_w: f32| {
             let (a, b) = (m.text(&self.text, font, max_w), if old { m.text(&self.was, font, max_w) } else { (0.0, 0.0) });
             (a.0.max(b.0), a.1.max(b.1))
         };
-        let pad = (12.0 * s * self.size.max(1.0), 8.0 * s * self.size.max(1.0));
+        let pad = (18.0 * s * self.size.max(1.0), 13.0 * s * self.size.max(1.0));
         if let Shape::Text(at) = self.shape {
             let (tw, th) = measure(font, TEXT_W * s * self.size.max(1.0));
             // far enough from the edge of the screen for the closing button on the corner

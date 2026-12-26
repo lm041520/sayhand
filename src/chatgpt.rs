@@ -167,7 +167,19 @@ fn signed_out(code: &str) -> bool {
 
 fn http() -> Result<Client> {
     // a redirect could carry a token to another place
-    Ok(Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20)).build()?)
+    let mut builder = Client::builder();
+    // Auth requests and model discovery may have different PAC routes.
+    if let (Ok(auth), Ok(api)) = (std::env::var("SAYHAND_AUTH_ROUTE"), std::env::var("SAYHAND_API_ROUTE")) {
+        builder = builder.no_proxy().proxy(reqwest::Proxy::custom(move |url| {
+            let route = match url.host_str()? {
+                "auth.openai.com" => &auth,
+                "api.openai.com" => &api,
+                _ => return None,
+            };
+            (route != "DIRECT").then(|| route.clone())
+        }));
+    }
+    Ok(builder.redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(20)).build()?)
 }
 
 fn bearer(token: &str) -> Result<HeaderValue> {

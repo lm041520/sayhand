@@ -104,7 +104,11 @@ struct Pictures {
 
 /// Every request brings its own credentials.
 pub fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    if std::env::var("SAYHAND_API_ROUTE").as_deref() == Ok("DIRECT") {
+        builder = builder.no_proxy();
+    }
+    Ok(builder
         // the APIs never redirect; whatever does shall not get a screenshot
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))

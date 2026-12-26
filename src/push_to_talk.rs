@@ -21,6 +21,19 @@ const TAP: Duration = Duration::from_millis(400);
 /// A refusal is short. "不要发给他，发给小王" is not one, although it begins like it.
 const REFUSAL: usize = 6;
 
+fn needs_plan(words: &str) -> bool {
+    words.chars().filter(|c| c.is_alphanumeric()).count() >= 36 ||
+        ["然后", "接着", "对比", "比较", "分析", "汇总", "计算一下", "排查", "重试", "不对", "重新检查"]
+            .iter().any(|w| words.contains(w))
+}
+
+#[test]
+fn desktop_planning_examples() {
+    assert!(!needs_plan("打开计算器"));
+    assert!(needs_plan("打开网页，然后比较两个商品的价格"));
+    assert!(needs_plan("刚才结果不对，重新检查"));
+}
+
 /// One press of the key, or one typed line, until the words are passed on. They are passed on in the order in which they were begun.
 pub(super) struct Talk {
     id: u64,
@@ -90,6 +103,7 @@ impl Agent {
 
     /// How to say something, for the user.
     pub(super) fn how_to_talk(&self) -> String {
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() { return "直接说话".into(); }
         let typing = "在终端输入";
         match &self.hearing {
             Hearing::Held(Some(_)) => format!("按住 {} 说话或{typing}", keys::pretty(&self.cfg.hotkeys.talk)),
@@ -301,7 +315,9 @@ impl Agent {
         }
         t.heard += words;
         (t.last_heard, t.touched, t.finished) = (now, now, None);
-        (t.engaged, t.addressed, t.think) = (true, 1.0, false);
+        (t.engaged, t.addressed, t.think) = (true, 1.0,
+            std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some()
+            && self.cfg.provider.name == "deepseek" && needs_plan(words));
         t.spoken_to();
         if answers {
             if phrases::is_confirm(words) {

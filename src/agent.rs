@@ -122,6 +122,7 @@ const CONFIRMED: &str = "the user confirmed; do exactly this step now, once";
 const STOPPED: &str = "The user stopped this before it was finished.";
 
 pub enum Ev {
+    Desktop(String),
     Listen(u64, ListenEv),
     Model(u64, (u32, u32), ModelEv),
     Executed(Outcome),
@@ -833,13 +834,20 @@ impl Agent {
         if self.opts.autostart {
             self.open_session();
         }
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            if self.session.is_none() { return; }
+            println!("@desktop-ready");
+        }
         let ctrl_c = tokio::signal::ctrl_c();
         tokio::pin!(ctrl_c);
         // Windows allows a few seconds for this, enough to let go of everything and book the costs
         let mut closing = tokio::signal::windows::ctrl_close().ok();
         loop {
             tokio::select! {
-                Some(ev) = rx.recv() => self.on(ev),
+                Some(ev) = rx.recv() => {
+                    if matches!(&ev, Ev::Desktop(s) if s.is_empty()) { break; }
+                    self.on(ev);
+                },
                 _ = tick.tick() => {
                     self.on_tick();
                     if let Some(max) = self.opts.once {
@@ -901,6 +909,12 @@ impl Agent {
             Ev::Track(n) => self.on_track(n),
             Ev::Written(id, words, left) => self.on_written(id, words, left),
             Ev::Typed(t) => self.on_typed(t),
+            Ev::Desktop(t) => {
+                // Never turn ambient speech into approval or reopen a closed session.
+                if self.session.is_some() && self.confirm.is_none() && Instant::now() >= self.deaf_until {
+                    self.on_typed(crate::console_input::Typed::Line(t));
+                }
+            }
         }
         self.show_bar();
     }
@@ -1395,7 +1409,9 @@ impl Agent {
             self.task.checked = acts;
             self.log.ev("long", json!({"acts": acts - self.task.spoken.1, "s": self.task.spoken.0.elapsed().as_secs()}));
         }
-        let think = self.task.think && !looks && !matches!(why, "hedge" | "meanwhile") && self.cfg.provider.think != "none";
+        let retry = self.task.trouble >= 2 && self.cfg.provider.name == "deepseek"
+            && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+        let think = (self.task.think || retry) && !looks && !matches!(why, "hedge" | "meanwhile") && self.cfg.provider.think != "none";
         let id = self.next_id();
         let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
         let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), sharp: !small || self.cfg.provider.small_height == FULL, page: self.pages.newest(), back: !back.is_empty(), think };
@@ -2683,7 +2699,13 @@ impl Agent {
         self.counter += 1;
         let step = self.counter as usize;
         let (say, or) = self.how_to_answer();
-        say!("需要确认：{what}\n  {say}“确认”{or}或按 {} 执行，{say}“不要”{or}取消", keys::pretty(&self.cfg.hotkeys.confirm));
+        let key = keys::pretty(&self.cfg.hotkeys.confirm);
+        let hint = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            format!("按 {key} 确认，连按两次 Esc 取消")
+        } else {
+            format!("{say}“确认”{or}或按 {key} 执行，{say}“不要”{or}取消")
+        };
+        say!("需要确认：{what}\n  {hint}");
         self.log.ev("confirm_asked", json!({"what": self.log.private(&what)}));
         self.task.steps.push(Step { flight: id, call, private: true, ..Step::plain(step, &format!("ask_confirm({what:?})"), "", "waiting for the user") });
         self.confirm = Some(Confirm { step, since: Instant::now(), heard: self.task.heard.len() });
@@ -2692,7 +2714,7 @@ impl Agent {
         if let Some(f) = self.store.latest() {
             let scale = self.view.scale(f.display);
             let (x, y, look) = (f.x as f32, f.y as f32, Look::default());
-            let text = format!("需要确认：{what}\n{say}“确认”执行，{say}“不要”取消");
+            let text = format!("需要确认：{what}\n{hint}");
             let place = Place { bounds: [x, y, x + f.w as f32, y + f.h as f32], scale };
             let shape = Shape::Text(self.free_place(&f, &look, scale));
             self.ink.post(Cmd::Put { id: QUESTION.into(), shape, text, look, stay: Stay::Keep, answer: true, with: None, place });

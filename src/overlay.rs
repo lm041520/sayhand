@@ -238,7 +238,9 @@ impl Window {
             let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             let hwnd = CreateWindowExW(ex, class, w!("sayhand pointer"), WS_POPUP, 0, 0, 0, 0, None, None, Some(module.into()), None)?;
             // without this the pointer would only be a small visible object in our screenshots, so a refusal is no problem
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_none() {
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
             let size = base as f32 * scale;
             let (side, tip) = sides(size);
             let head = BITMAPINFOHEADER {

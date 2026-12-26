@@ -1,0 +1,163 @@
+const {app,BrowserWindow,ipcMain,safeStorage,session,screen}=require('electron')
+const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process')
+const asr=require('./asr')
+const {fit}=require('./bounds')
+const exe=path.join(__dirname,'bin','sayhand.exe')
+app.setName('Sayhand')
+app.setPath('userData',path.join(app.getPath('appData'),'SayhandDesktop'))
+let accountBusy=false
+let orb,panel,cfg,file,active,drag=null,closing=false
+const notify=(kind,text)=>{if(orb&&!orb.isDestroyed())orb.webContents.send('update',kind,text)}
+const reveal=s=>s?safeStorage.decryptString(Buffer.from(s,'base64')):''
+const secret=s=>safeStorage.encryptString(s).toString('base64')
+function settings(){
+  return {model:cfg.model,pause:cfg.pause,mic:cfg.mic,voice:!!(cfg.voice||process.env.DOUBAO_API_KEY),
+    brain:!!(cfg.brain||process.env.DEEPSEEK_API_KEY),top:cfg.top}
+}
+function windowFor(page,width,height){
+  const win=new BrowserWindow({width,height,frame:false,transparent:true,show:false,resizable:false,
+    hasShadow:false,webPreferences:{preload:path.join(__dirname,'preload.js'),sandbox:true,contextIsolation:true,nodeIntegration:false}})
+  win.setContentProtection(false)
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+  win.webContents.on('will-navigate',e=>e.preventDefault())
+  win.loadFile(path.join(__dirname,page+'.html'))
+  return win
+}
+function configure(){
+  if(active)return notify('hint','请先结束会话，再修改配置')
+  if(!panel){
+    panel=windowFor('settings',820,624)
+    panel.on('closed',()=>panel=null)
+    panel.once('ready-to-show',()=>panel?.show())
+  }else panel.show()
+}
+function finish(s,msg){
+  if(active!==s||s.done)return
+  s.done=true
+  clearTimeout(s.timer)
+  s.ws?.stop()
+  notify('off',msg)
+  if(s.child){
+    s.child.stdin.end()
+    s.fuse=setTimeout(()=>{if(s.child.exitCode===null)s.child.kill()},6000)
+  }else active=null
+}
+function launch(){
+  if(panel)return panel.show()
+  if(accountBusy)return notify('hint','请先完成浏览器授权')
+  if(active)return notify('hint','正在释放上一会话，请稍后再试')
+  if(!settings().voice||(cfg.model==='deepseek-flash'&&!settings().brain))return configure()
+  const s=active={}
+  const fail=m=>finish(s,m)
+  try{
+    const key=reveal(cfg.voice)||process.env.DOUBAO_API_KEY
+    const brain=reveal(cfg.brain)||process.env.DEEPSEEK_API_KEY
+    notify('connecting','正在连接豆包')
+    s.timer=setTimeout(()=>fail('连接超时，请检查网络'),25000)
+    s.ws=asr.connect(key,cfg.pause,async()=>{
+      if(s.done)return
+      const gpt=cfg.model!=='deepseek-flash'
+      const baseEnv={...process.env,SAYHAND_DESKTOP_MODEL:cfg.model,SAYHAND_DESKTOP_PIPE:'1'}
+      if(gpt)delete baseEnv.DEEPSEEK_API_KEY
+      else baseEnv.DEEPSEEK_API_KEY=brain
+      delete baseEnv.DOUBAO_API_KEY
+      const env=await require('./account').envWithProxy(gpt?'https://api.openai.com':'https://api.deepseek.com',baseEnv)
+      if(s.done)return
+      const p=s.child=spawn(exe,['run','--provider',gpt?'openai':'deepseek','--auth',gpt?'chatgpt':'api_key','--execute','--start'],{
+        windowsHide:true,cwd:path.dirname(exe),env})
+      p.on('error',()=>{fail('执行器启动失败，请重新构建');if(active===s)active=null})
+      p.stdin.on('error',()=>fail('已断开执行器'))
+      p.stderr.resume()
+      require('node:readline').createInterface({input:p.stdout}).on('line',line=>{
+        if(s.done)return
+        if(line==='@desktop-ready'){
+          clearTimeout(s.timer)
+          notify('listen',cfg.mic)
+          s.timer=setTimeout(()=>fail('麦克风没有返回音频'),12000)
+        }else if(line.startsWith('○ 会话已关闭'))fail('会话已结束')
+        else if(/^(需要确认|■|‖|！|✓|→|错误|已达到费用)/.test(line))notify('hint',line.slice(0,100))
+      })
+      p.on('close',()=>{
+        clearTimeout(s.fuse)
+        if(active===s){s.child=null;fail('执行器退出，请检查模型权限或重新登录');active=null}
+        if(closing)app.quit()
+      })
+    },(text,final)=>{
+      if(s.done||!s.live||!s.child)return
+      notify(final?'final':'partial',text)
+      if(final)s.child.stdin.write(JSON.stringify(text)+'\n')
+    },fail)
+  }catch{fail('无法读取密钥，请重新配置')}
+}
+if(!app.requestSingleInstanceLock())app.quit()
+else app.whenReady().then(()=>{
+  file=path.join(app.getPath('userData'),'profile.json')
+  cfg={model:'deepseek-flash',pause:500,mic:'',top:true}
+  try{Object.assign(cfg,JSON.parse(fs.readFileSync(file,'utf8')))}catch{}
+  session.defaultSession.setPermissionRequestHandler((wc,perm,cb,d)=>cb(
+    [orb?.webContents,panel?.webContents].includes(wc)&&perm==='media'&&!d.mediaTypes?.includes('video')))
+  orb=windowFor('orb',424,144)
+  const area=screen.getPrimaryDisplay().workArea
+  orb.setBounds(fit(area.x+(area.width-424)/2,area.y+area.height-185,area))
+  function keepVisible(){
+    if(orb.isDestroyed())return
+    const b=orb.getBounds()
+    orb.setBounds(fit(b.x,b.y,screen.getDisplayMatching(b).workArea))
+  }
+  screen.on('display-removed',keepVisible)
+  screen.on('display-metrics-changed',keepVisible)
+  orb.setAlwaysOnTop(cfg.top,'floating')
+  orb.once('ready-to-show',()=>orb.showInactive())
+  orb.webContents.on('render-process-gone',()=>app.quit())
+  orb.on('closed',()=>app.quit())
+  app.on('second-instance',()=>orb.show())
+  ipcMain.handle('account',async(e,op)=>{
+    if(e.sender!==panel?.webContents||active||accountBusy)return {error:'请等待当前请求完成'}
+    accountBusy=true
+    try{return await require('./account').request(exe,op)}
+    finally{accountBusy=false}
+  })
+  ipcMain.handle('profile',()=>settings())
+  ipcMain.handle('save',(e,v)=>{
+    if(e.sender!==panel?.webContents||active)return false
+    if(accountBusy||!/^[-\w.:]+$/.test(v.model))return false
+    const next={...cfg,model:v.model,mic:String(v.mic),pause:Math.max(300,Math.min(5000,Number(v.pause)||800)),top:!!v.top}
+    for(const k of ['voice','brain']){
+      if(v[k].trim())next[k]=secret(v[k].trim())
+      else if(v.clear)delete next[k]
+    }
+    fs.writeFileSync(file,JSON.stringify(next))
+    cfg=next
+    orb.setAlwaysOnTop(cfg.top,'floating')
+    notify('hint',settings().voice&&(cfg.model!=='deepseek-flash'||settings().brain)?'已保存 · 点开始即可控制桌面':'请补充密钥')
+    return true
+  })
+  ipcMain.on('action',(e,k,data)=>{
+    if(e.sender===panel?.webContents&&k==='dismiss')return panel.close()
+    if(e.sender!==orb.webContents)return
+    if(k==='settings')configure()
+    if(k==='start')launch()
+    if(k==='quit')app.quit()
+    if(k==='dragStart'){
+      orb.setIgnoreMouseEvents(false)
+      const p=screen.getCursorScreenPoint(),b=orb.getBounds()
+      drag={ox:p.x-b.x,oy:p.y-b.y}
+    }
+    if(k==='dragMove'&&drag){
+      const p=screen.getCursorScreenPoint()
+      orb.setBounds(fit(p.x-drag.ox,p.y-drag.oy,screen.getDisplayNearestPoint(p).workArea))
+    }
+    if(k==='dragEnd')drag=null
+    if(k==='pass'&&!drag)orb.setIgnoreMouseEvents(!!data,{forward:true})
+    if(k==='stop'&&active)finish(active,'会话已结束')
+    if(k==='failed'&&active)finish(active,'麦克风不可用，请检查权限或设备')
+    if(k==='pcm'&&active&&!active.done&&active.child&&data.byteLength===3200){
+      clearTimeout(active.timer)
+      active.live=true
+      active.ws.push(data)
+    }
+  })
+})
+app.on('before-quit',e=>{
+  if(active?.child){e.preventDefault();closing=true;finish(active,'正在退出')}
+})

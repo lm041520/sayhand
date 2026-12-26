@@ -322,7 +322,8 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
     let testing = wav.is_some() || sim_file.is_some();
     let ledger = ledger::Ledger::open(&dir.join("costs.jsonl"), if testing { cfg.budget.for_tests() } else { cfg.budget.clone() }, cfg.provider.price.clone())?.on_plan(auth.plan().is_some());
     let http = vision::client()?;
-    let hearing = hearing(&cfg, &http)?;
+    let desktop = std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+    let hearing = if desktop { Hearing::Held(None) } else { hearing(&cfg, &http)? };
     // only a key that is good for something is taken away from the other programs
     let talk = matches!(hearing, Hearing::Held(Some(_))).then_some(talk);
     let whole = matches!(hearing, Hearing::Held(_));
@@ -452,7 +453,21 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
     let pages = frame_history::Pages::start(store.clone(), move || front.as_ref().map_or_else(input::real_front_title, |s| s.state()));
     let opts = Opts { source, sim, execute, early_audio, once, autostart, mic, touch, say };
     let typing = tx.clone();
-    let _terminal = whole.then(|| console_input::start(move |t| drop(typing.send(Ev::Typed(t)))));
+    if desktop {
+        let gen_id = generation.clone();
+        let pipe = tx.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::stdin().lock().lines().map_while(|r| r.ok()) {
+                if let Ok(t) = serde_json::from_str::<String>(&line) {
+                    if pipe.send(Ev::Desktop(t)).is_err() { break; }
+                }
+            }
+            gen_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _ = pipe.send(Ev::Desktop(String::new()));
+        });
+    }
+    let _terminal = (whole && !desktop).then(|| console_input::start(move |t| drop(typing.send(Ev::Typed(t)))));
     let number = generation.clone();
     // the job channel closes at the end, whatever that is; the executor releases every key before its thread ends
     executor::until_let_go(Agent::new(Parts { cfg, view, log, ledger, vision, store, pages, generation, next, tip, jobs, tx, ink, opts, hearing }).run(rx), number, executor).await;
@@ -481,10 +496,15 @@ async fn main() -> Result<()> {
         }
     }
     let (provider, auth) = (args.value("--provider")?, args.value("--auth")?.map(|a| auth_mode(&a)).transpose()?);
-    let cfg = config::Config::load(own.as_deref().unwrap_or(&home.settings()), provider.as_deref(), auth)?.beside(&home.0);
+    let mut cfg = config::Config::load(own.as_deref().unwrap_or(&home.settings()), provider.as_deref(), auth)?.beside(&home.0);
     if own.is_none() {
         for f in home.prepare_for(&cfg.provider.name, cfg.provider.api)? {
             println!("已创建 {f}");
+        }
+    }
+    if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+        if let Ok(model) = std::env::var("SAYHAND_DESKTOP_MODEL") {
+            cfg.provider.model = model;
         }
     }
     let prompts = home.prompts(&cfg.provider.name, cfg.provider.api)?;
@@ -499,6 +519,10 @@ async fn main() -> Result<()> {
             models(&chatgpt::login(new).await?, &cfg).await
         }
         "logout" => chatgpt::logout().await,
+        "desktop-account" => {
+            println!("{}", chatgpt::Plan::open().is_ok());
+            Ok(())
+        }
         "models" => models(&chatgpt::Plan::open()?, &cfg).await,
         "check" => check(&cfg),
         "mic" => mic(&cfg),

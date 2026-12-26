@@ -1,0 +1,162 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self';img-src 'self' data:;style-src 'unsafe-inline';script-src 'self'"><title>Sayhand 设置</title>
+<style>
+*{box-sizing:border-box}
+body{padding:10px;margin:0;color:#1e2433;font:13px "Microsoft YaHei UI";user-select:none}
+main{
+  display:grid;grid-template-columns:182px 1fr;background:#fff;border-radius:22px;overflow:hidden;
+  height:604px;border:1px solid rgba(28,42,84,.12);box-shadow:0 12px 30px rgba(15,28,72,.16),0 2px 8px rgba(15,28,72,.08)
+}
+aside{
+  -webkit-app-region:drag;
+  background:radial-gradient(ellipse 220px 156px at 18% 4%,#d8e8ff,transparent 72%),linear-gradient(160deg,#f3f6fd,#eff1f8);
+  padding:24px 14px 20px;display:flex;flex-direction:column;gap:4px;border-right:1px solid #ebeff7
+}
+b{font:650 19px "Segoe UI";display:flex;align-items:center;gap:10px;margin:0 6px 28px;letter-spacing:-.5px;color:#18233c}
+b i{
+  width:32px;height:32px;border-radius:50%;flex:none;
+  background:radial-gradient(ellipse at 30% 18%,#fff,#a6e5ff 35%,#639aff 52%,#6651ef 70%,#eba7ff 82%,#fff);
+  box-shadow:0 3px 9px rgba(88,98,181,.32),inset 0 1px 2px #fff
+}
+button,input,select{font:inherit;color:inherit;border:0;outline:0}
+button{border-radius:10px;padding:9px 16px;cursor:pointer;background:transparent;transition:background .16s ease,color .16s ease,box-shadow .16s ease,border-color .16s ease,transform .1s ease}
+button:hover:not(:disabled){background:#151d420c}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{opacity:.55;cursor:not-allowed}
+aside button{
+  -webkit-app-region:no-drag;position:relative;text-align:left;display:flex;align-items:center;gap:11px;padding:11px 12px;
+  color:#4c5770;font-weight:500
+}
+aside button:hover{background:rgba(255,255,255,.62);color:#253357}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;width:17px;flex:none}
+aside .active{background:#fff;color:#3850d6;box-shadow:0 2px 8px rgba(24,48,108,.09);font-weight:600}
+aside .active::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(180deg,#436bf0,#6a52df)}
+article{display:flex;flex-direction:column;min-width:0;position:relative;background:#fff}
+header{-webkit-app-region:drag;padding:24px 30px 16px;font-size:19px;font-weight:600;color:#172138}
+#close{
+  position:absolute;top:18px;right:20px;width:32px;height:32px;padding:0;border-radius:10px;
+  font-size:20px;color:#737b90;display:grid;place-items:center;-webkit-app-region:no-drag
+}
+#close:hover{background:#f1f3f9;color:#21283c}
+section{padding:2px 30px 8px;animation:fade .16s ease}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+h3{margin:8px 0 4px;font-size:13.5px;font-weight:600;color:#1c253b;display:flex;align-items:center;justify-content:space-between;gap:8px}
+small,p{font-size:12px;color:#6f778c;line-height:1.65}
+aside small{margin:auto 8px 0;font-size:11.5px;color:#848ca2}
+p{margin:0 0 9px}
+.field{position:relative;margin:3px 0 15px}
+input:not([type=checkbox]),select{
+  width:100%;padding:10px 13px;border-radius:10px;border:1px solid #dce1ec;background:#fafbfe;
+  transition:border-color .16s ease,box-shadow .16s ease,background .16s ease
+}
+.field input{padding-right:38px;margin:0}
+select{
+  margin:3px 0 15px;appearance:none;padding-right:34px;cursor:pointer;
+  background:#fafbfe url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2366718a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center
+}
+input:not([type=checkbox]):hover,select:hover{border-color:#c3cde0}
+input:not([type=checkbox]):focus,select:focus{border-color:#4b68e8;background:#fff;box-shadow:0 0 0 3px rgba(75,104,232,.13)}
+input::placeholder{color:#9aa2b6}
+.eye{
+  position:absolute;right:5px;top:50%;transform:translateY(-50%);width:28px;height:28px;padding:0;
+  border-radius:8px;display:grid;place-items:center;color:#8790a5
+}
+.eye:hover{background:#edf1fa;color:#3950cc}
+label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:#323c54;font-size:12.5px}
+input[type=checkbox]{width:14px;height:14px;accent-color:#445fe0;cursor:pointer;margin:0}
+em{font-size:11px;color:#9b5f16;background:#fff3db;border-radius:12px;padding:2px 9px;font-weight:500;font-style:normal}
+.ok{color:#0f7662;background:#dcf7ec}
+.actions{display:flex;align-items:center;gap:9px;margin:6px 0 4px}
+.btn-primary{background:linear-gradient(125deg,#436bf0,#6650de);color:#fff;font-weight:600;box-shadow:0 3px 10px rgba(72,96,232,.26)}
+.btn-primary:hover:not(:disabled){background:linear-gradient(125deg,#385ee4,#5842d2)}
+.btn-secondary{background:#fff;color:#2c3650;border:1px solid #d7ddea;font-weight:500}
+.btn-secondary:hover:not(:disabled){background:#f5f7fc;border-color:#bfc9de}
+.btn-danger{background:#fff;color:#b4293b;border:1px solid #f0cfd4;font-weight:500}
+.btn-danger:hover:not(:disabled){background:#fff2f4;border-color:#e4a8b1}
+kbd{
+  display:inline-block;padding:1px 6px;margin:0 1px;font:11px "Segoe UI",monospace;color:#2c3b62;
+  background:#f1f4fb;border:1px solid #d5ddf0;border-bottom-width:2px;border-radius:5px
+}
+footer{border-top:1px solid #eef0f6;padding:13px 26px;margin-top:auto;display:flex;align-items:center;gap:8px;background:#fcfdff}
+footer span{font-size:12px;color:#667085;margin-right:auto}
+footer span.err{color:#c22b41}
+#cancel{color:#525c73}
+#save{background:#1f2433;color:#fff;font-weight:500;padding:9px 20px}
+#save:hover:not(:disabled){background:#343c54}
+.note{background:#f3f6ff;border:1px solid #e3eafb;border-left:3px solid #6680ef;border-radius:10px;color:#45547f;padding:11px 14px;margin-top:14px}
+
+article{min-height:0}
+section{overflow:auto;min-height:0}
+header,footer{flex:none}
+header{padding-bottom:9px}
+h2{font-size:13px;margin:10px 0 8px;font-weight:600;color:#44506a}
+h2 span,.minor,.links{font-size:12px;font-weight:400;color:#66738b}
+h2 span{margin-left:10px}
+.provider{padding:12px 16px;border-radius:15px;border:1px solid #dfe5ef;margin-bottom:9px}
+.provider.selected{border-color:#758afa;background:linear-gradient(120deg,#f4f7ff,#fbfbff)}
+.row,.picker,.links,.minor{display:flex;align-items:center;gap:10px}
+.row p{margin:0;font-size:11px}
+strong{font:600 15px "Segoe UI","Microsoft YaHei UI";margin-right:12px}
+.logo{width:32px;height:32px;border-radius:10px;display:grid;place-items:center}
+.logo svg{width:21px;stroke-width:2}
+.voice{background:#efeaff;color:#7450dc}
+.deep{background:#e6f1ff;color:#216cf4}
+.gpt{background:#ddf6ee;color:#0b866d}
+.row>em,.choose{margin-left:auto}
+.choose,#refresh{border:1px solid #dce2ef;background:white;padding:6px 13px;font-size:12px;border-radius:9px;white-space:nowrap}
+.selected .choose{background:#e3eaff;border-color:transparent;color:#304dc7;font-weight:600}
+.field,.picker{margin:9px 0 0}
+.field input,#model{height:36px;padding-top:0;padding-bottom:0;margin:0;background-color:white;font-size:13px}
+#model{min-width:0}
+#refresh{height:36px}
+.links{margin-top:8px;gap:12px}
+.links button{padding:3px;color:#3853c4;font-size:12px;white-space:nowrap}
+#notice{margin-right:auto}
+#logout{color:#9b3e55}
+.minor{justify-content:space-between;padding:3px 2px}
+#providers{padding-top:0}
+button:focus-visible{outline:2px solid #7386ed}
+#save{background:#425bdb}
+#save:hover:not(:disabled){background:#344cc2}
+</style>
+<main><aside><b><i></i>Sayhand</b>
+<button class="active"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m12 12 9-9m-5 5 3 3m0-6 2 2"/></svg>模型配置</button>
+<button><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>语音输入</button>
+<button><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3"/></svg>桌面控制</button>
+<small>Sayhand Desktop<br>v0.1 · Windows</small></aside>
+<article><header>模型配置</header><button id="close" title="关闭 (Esc)">×</button>
+<section id="providers">
+<h2>语音识别</h2>
+<div class="provider">
+<div class="row"><i class="logo voice"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg></i>
+<div><strong>豆包流式语音识别 2.0</strong><p>火山引擎 · 小时版</p></div><em id="v">待配置</em></div>
+<div class="field"><input id="voice" type="password" placeholder="豆包语音控制台的 API Key" autocomplete="off"><button type="button" class="eye" data-for="voice" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
+</div>
+<h2>桌面控制 <span>选择一个模型来理解截图、操作电脑</span></h2>
+<div class="provider" id="deep">
+<div class="row"><i class="logo deep"><svg viewBox="0 0 24 24"><path d="M2 8c5-2 7 7 13 4 1-3 3-5 7-5-1 3-2 4-4 5 2 0 3 1 4 3-3 1-4 0-6-1C11 23 3 17 2 8Z" fill="currentColor"/><circle cx="6" cy="12" r=".7" stroke="white"/></svg></i>
+<div><strong>DeepSeek Flash</strong><em id="b">待配置</em></div><button class="choose" id="useDeep">选用</button></div>
+<div class="field"><input id="brain" type="password" placeholder="DeepSeek API Key" autocomplete="off"><button type="button" class="eye" data-for="brain" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
+</div>
+<div class="provider" id="gpt">
+<div class="row"><i class="logo gpt"><svg viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7z M12 7l4.5 2.5v5L12 17l-4.5-2.5v-5z M12 2v5m9 10-4.5-2.5M3 17l4.5-2.5"/></svg></i>
+<div><strong>ChatGPT 订阅</strong><em id="signed">检查中</em></div><button class="choose" id="useGPT" disabled>选用</button></div>
+<div class="picker"><select id="model" aria-label="ChatGPT 模型"><option value="">登录后选择模型</option></select><button id="refresh" title="刷新可用模型">刷新模型</button></div>
+<div class="links"><span id="notice" role="status">截图和指令发送至 OpenAI，计入订阅额度。</span><button id="login">登录 ChatGPT</button><button id="logout" hidden>退出登录</button></div>
+</div>
+<div class="minor"><label><input id="clear" type="checkbox"> 清除本地保存的旧密钥</label><span>密钥留空沿用原值 · Windows 加密</span></div>
+</section>
+<section hidden>
+<h3>麦克风</h3><p>选择接收语音指令的输入设备。</p>
+<select id="mic"><option value="">系统默认麦克风</option></select>
+<h3>停顿多久算说完一句话</h3><p>由豆包服务端自动断句，时间越短越容易截断长句。</p>
+<select id="pause"><option value="500">0.5 秒 · 快速</option><option value="800">0.8 秒 · 推荐</option><option value="1200">1.2 秒 · 从容</option></select>
+<p class="note">开始后将持续向豆包发送音频，使用小时版额度。实时字幕会随识别更新，只有最终分句会提交给执行器。</p>
+</section>
+<section hidden>
+<h3>悬浮球</h3><p>单击光球收起控制栏，拖动名称移动位置。</p>
+<label><input type="checkbox" id="top"> 始终显示在其他窗口上方</label>
+<h3 style="margin-top:22px">真实控制</h3><p>点开始后，语音指令和任务截图将发送给所选模型服务商。周围人声也可能被当作指令。</p>
+<p>连按两次 <kbd>Esc</kbd> 停止任务，点结束关闭监听。<br>发送、付款等确认提示出现后，按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> 确认，双击 <kbd>Esc</kbd> 取消。</p>
+<p class="note">操作期间请留意屏幕。点击、滚轮或键盘输入可能使任务暂停，移动鼠标不会暂停。</p>
+</section>
+<footer><span></span><button id="cancel">取消</button><button id="save">保存设置</button></footer></article></main><script src="settings.js"></script></html>

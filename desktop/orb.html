@@ -1,0 +1,64 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self';style-src 'unsafe-inline';script-src 'self'"><title>Sayhand</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;user-select:none;color:#1b2840;font:13px "Microsoft YaHei UI";display:grid;justify-items:center}
+#caption{
+  position:absolute;bottom:98px;max-width:398px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;
+  border-radius:16px;padding:7px 15px;background:rgba(250,252,255,.96);
+  border:1px solid #cad6ef;box-shadow:0 6px 18px rgba(34,56,115,.14),inset 0 1px 0 #fff;
+  color:#253657;font-size:12.5px;transition:opacity .2s ease,transform .2s ease,border-color .2s ease;
+  opacity:1;transform:translateY(0)
+}
+#caption:empty{opacity:0;transform:translateY(5px);pointer-events:none;padding:0;border:0}
+#caption.partial{color:#5a6d90;border-color:#d8e2f4}
+#caption.final{color:#1b2c4e;border-color:#98b2f0;background:rgba(246,250,255,.98)}
+main{
+  position:absolute;top:50px;width:332px;height:68px;display:flex;align-items:center;gap:6px;
+  border:1px solid rgba(196,210,236,.95);border-radius:42px;
+  background:linear-gradient(145deg,rgba(255,255,255,.98),rgba(242,247,255,.96) 72%);
+  padding:6px 11px 6px 6px;cursor:grab;
+  box-shadow:0 10px 26px rgba(32,54,114,.18),0 2px 6px rgba(32,54,114,.08),inset 0 1px 0 #fff;
+  transition:width .32s cubic-bezier(.2,.9,.25,1),padding .32s ease,border-color .25s ease,box-shadow .25s ease;
+  overflow:hidden;touch-action:none
+}
+main.dragging{cursor:grabbing}
+main.listening{
+  border-color:rgba(116,138,242,.75);
+  box-shadow:0 10px 28px rgba(68,94,220,.22),0 0 0 3px rgba(99,125,245,.12),inset 0 1px 0 #fff
+}
+canvas{flex:none;width:56px;height:56px;cursor:pointer;border-radius:50%;transition:transform .18s ease}
+canvas:hover{transform:scale(1.04)}
+canvas:active{transform:scale(.96)}
+#label{min-width:92px;cursor:inherit;line-height:19px;font-weight:600;white-space:nowrap;padding-left:2px;transition:opacity .2s ease}
+.title-row{display:flex;align-items:center;gap:6px}
+#dot{display:none;width:7px;height:7px;border-radius:50%;flex:none;transition:background .25s ease,box-shadow .25s ease}
+#dot.wait{display:inline-block;background:#e59a24;box-shadow:0 0 0 3px rgba(229,154,36,.2);animation:pulse 1.2s infinite}
+#dot.on{display:inline-block;background:#18a87c;box-shadow:0 0 0 3px rgba(24,168,124,.2);animation:pulse 1.6s infinite}
+@keyframes pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.78);opacity:.55}}
+small{display:block;max-width:96px;text-overflow:ellipsis;overflow:hidden;color:#5c6f8d;font:11px "Segoe UI","Microsoft YaHei UI";font-weight:400}
+button{
+  flex:none;color:#4a5c7a;background:transparent;border:0;display:grid;place-items:center;
+  width:32px;height:32px;border-radius:22px;cursor:pointer;
+  transition:background .16s ease,color .16s ease,transform .12s ease,box-shadow .16s ease
+}
+button:hover{background:#e7eefc;color:#3348c5}
+button:active{transform:scale(.94)}
+#quit:hover{background:#fde9ec;color:#c22b41}
+#run{
+  background:linear-gradient(125deg,#436bf0,#6a52df);color:#fff;width:68px;height:36px;margin-right:2px;
+  font:600 13px "Microsoft YaHei UI";box-shadow:0 4px 12px rgba(74,98,232,.32)
+}
+#run:hover{background:linear-gradient(125deg,#385ee4,#5c44d4);box-shadow:0 5px 14px rgba(74,98,232,.4)}
+#run.live{background:linear-gradient(125deg,#ffe4e6,#ffd6da);color:#b22034;box-shadow:inset 0 0 0 1px rgba(196,48,68,.18)}
+#run.live:hover{background:linear-gradient(125deg,#ffd5d9,#ffc4ca);color:#9c182a}
+svg{width:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.fold{width:68px;padding:6px;gap:0;justify-content:center}
+.fold>:not(canvas){display:none}
+</style>
+<div id="caption"></div>
+<main><canvas width="168" height="168" title="单击收起 / 展开"></canvas>
+<div id="label"><div class="title-row"><i id="dot"></i><span>Sayhand</span></div><small>桌面控制</small></div>
+<button id="run">开始</button>
+<button id="gear" title="设置"><svg viewBox="0 0 24 24"><path d="M10 2h4l.8 2.8 2 .9 2.7-.9 2 3.5-2.1 2.2v3l2.1 2.2-2 3.5-2.7-.9-2 .9L14 22h-4l-.8-2.8-2-.9-2.7.9-2-3.5 2.1-2.2v-3L2.5 8.3l2-3.5 2.7.9 2-.9Z"/><circle cx="12" cy="12" r="3.5"/></svg></button>
+<button id="quit" title="退出"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></main>
+<script src="orb.js"></script></html>
