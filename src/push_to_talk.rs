@@ -301,6 +301,19 @@ impl Agent {
         if over && !self.teaching() {
             return self.stop_task("用户结束");
         }
+        // Ignore 1-3 char ambient fillers while a vision request or action is already running, so noise doesn't wipe progress.
+        let busy_vision = self.acting.is_some() || self.flights.values().any(|f| !f.quick);
+        if !answers && !unseen && busy_vision && phrases::is_chatter_filler(words) {
+            return;
+        }
+        // In desktop mode, auto-clear previous `r\d+` reply bubbles on a new instruction so the model doesn't burn a whole round calling erase.
+        if !answers && self.confirm.is_none() && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            for old in self.ink.watch.seen().marks {
+                if old.id.starts_with('r') && old.id.len() > 1 && old.id[1..].chars().all(|c| c.is_ascii_digit()) {
+                    self.ink.post(Cmd::Erase { which: old.id.as_str().into() });
+                }
+            }
+        }
         // nothing decided before these words may still be carried out if the request is turning around
         if !answers && phrases::turned_around(words, words.len()) && (self.acting.is_some() || !self.flights.is_empty()) {
             self.log.ev("turned_around", json!({}));

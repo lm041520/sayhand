@@ -47,6 +47,8 @@ done = "用户要的都办完了，屏幕上也看得到。"
 # text-only request
 quick_open_app = "从开始菜单打开一个程序。"
 quick_open_app_name = "程序在这台电脑的开始菜单里的叫法。"
+quick_hotkey = "执行无需看屏幕坐标的高频系统快捷键（返回桌面 win+d、切换上一个窗口 alt+tab、刷新页面 f5、后退 alt+left、前进 alt+right）。"
+quick_hotkey_keys = "只能是 win+d、alt+tab、f5、alt+left、alt+right 之一。"
 quick_wait = "其他情况。"
 quick_erase = "擦掉屏幕上画的、写的东西。"
 quick_erase_id = "all，或者清单里某一个标注的 id。"

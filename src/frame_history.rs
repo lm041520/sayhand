@@ -95,7 +95,9 @@ impl Pages {
 
     /// The newest picture of a page takes the place of the one before.
     pub fn keep(&self, f: &Frame, title: &str, since: Instant) -> Option<i32> {
-        let (thumb, jpeg) = (thumb(f), Arc::new(f.jpeg(QUALITY, FULL).ok()?.0));
+        let desktop_pipe = std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+        let (q, h) = if desktop_pipe { (65, 720) } else { (QUALITY, FULL) };
+        let (thumb, jpeg) = (thumb(f), Arc::new(f.jpeg(q, h).ok()?.0));
         let now = Instant::now();
         let mut k = self.0.lock().unwrap();
         k.pages.retain(|p| now - p.last < OLDEST);

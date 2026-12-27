@@ -63,6 +63,33 @@ pub fn is_tail(words: &str) -> bool {
     words.chars().filter(|c| c.is_alphanumeric()).all(|c| "吧了啊呢哦嗯呀嘛啦哈呃额".contains(c))
 }
 
+/// Very short ambient filler/chatter that should not cancel an actively thinking or executing vision request.
+pub fn is_chatter_filler(utterance: &str) -> bool {
+    let c = clean(utterance);
+    let len = c.chars().count();
+    if len == 0 {
+        return true;
+    }
+    if is_stop(utterance) || is_confirm(utterance) || is_finished(utterance) {
+        return false;
+    }
+    if is_tail(&c) && len <= 4 {
+        return true;
+    }
+    matches!(c.as_str(), "那个" | "这个" | "然后" | "就是" | "哈哈" | "哈哈哈" | "哎" | "哎呀" | "喂" | "嗯嗯" | "哦哦" | "啊啊")
+}
+
+/// True when a short standalone utterance (no multi-step conjunction) can finish cleanly right after a quick action.
+pub fn is_standalone_short(utterance: &str, max_chars: usize) -> bool {
+    let c = clean(utterance);
+    let len = c.chars().count();
+    len > 0
+        && len <= max_chars
+        && !["然后", "接着", "再", "并且", "顺便", "打开", "搜", "查", "画", "写", "点", "发", "删", "改", "新建", "关闭"]
+            .iter()
+            .any(|w| c.contains(w))
+}
+
 const CUES: [&str; 15] =
     ["不对", "不是", "错了", "算了", "等等", "等一下", "等下", "先别", "别点", "别动", "停一下", "停下", "取消", "不要", "说错"];
 
@@ -103,6 +130,10 @@ mod tests {
     fn the_tail_of_a_sentence_says_nothing_new() {
         assert!(is_tail("") && is_tail(" ") && is_tail("。") && is_tail("吧。") && is_tail("了啊"));
         assert!(!is_tail("别") && !is_tail("吧，再打开") && !is_tail("ok"));
+        assert!(is_chatter_filler("嗯。") && is_chatter_filler("那个") && is_chatter_filler("哈哈"));
+        assert!(!is_chatter_filler("停") && !is_chatter_filler("打开浏览器") && !is_chatter_filler("返回桌面"));
+        assert!(is_standalone_short("返回桌面。", 10) && is_standalone_short("把这个房子清除。", 14));
+        assert!(!is_standalone_short("返回桌面然后打开浏览器", 14));
     }
 
     #[test]

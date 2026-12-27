@@ -78,19 +78,92 @@ function setPass(p){
 }
 document.onmousemove=e=>setPass(!e.target.closest('main'))
 
-function caption(t,cls=''){
+const flow=$('#flow'),fTask=$('#fTask'),fStep=$('#fStep'),fFast=$('#fFast'),fTag=$('#fTag')
+const fPrev=$('#fPrev'),fPrevText=$('#fPrev span'),fMark=$('#fMark'),fCurr=$('#fCurr'),fNote=$('#fNote')
+let lastProg=null
+
+function hideFlow(){
   clearTimeout(timer)
-  const el=$('#caption')
-  el.className=cls
-  if(t){
-    const span=document.createElement('span')
-    span.textContent=t
-    el.replaceChildren(span)
-    timer=setTimeout(()=>{el.replaceChildren();el.className=''},cls==='alert'?8000:5000)
-  }else el.replaceChildren()
+  lastProg=null
+  flow.className='hidden'
 }
+
+function renderFlow({stage='hint',task='',step=0,tag='',fast=false,prev='',detail='',note='',mark='▸',autoHide=0}){
+  clearTimeout(timer)
+  if(!detail&&!task){hideFlow();return}
+  flow.className='stage-'+stage
+  fTask.textContent=task||'Sayhand'
+  fStep.hidden=!(step>0)
+  if(step>0)fStep.textContent=`第 ${step} 步`
+  fFast.hidden=!fast
+  fTag.hidden=!tag
+  if(tag)fTag.textContent=tag
+  const showPrev=!!(prev&&prev!==detail)
+  fPrev.hidden=!showPrev
+  if(showPrev)fPrevText.textContent='上一步 · '+prev
+  fMark.textContent=mark
+  fCurr.textContent=detail||task
+  fNote.hidden=!note
+  if(note)fNote.textContent='清单 · '+note
+  if(autoHide>0)timer=setTimeout(hideFlow,autoHide)
+}
+
+function showProgress(p){
+  if(!p||p.stage==='idle'){hideFlow();return}
+  lastProg=p
+  const stageMeta={
+    thinking:['思考中',p.secs>0?`思考 ${p.secs}s`:'分析画面','◈',0],
+    planning:['规划中','深度规划','◈',0],
+    acting:['执行中','','▸',0],
+    waiting:['等待中','等待画面','⋯',0],
+    confirm:['需要确认','请说“确认”或“取消”','!',0],
+    done:['已完成','完成','✓',4800],
+    paused:['已暂停','人工接管','‖',6000],
+    error:['提醒','','!',8000]
+  }[p.stage]||['进行中','','▸',5000]
+  const title=p.task?`◆ ${p.task}`:stageMeta[0]
+  renderFlow({
+    stage:p.stage,
+    task:title,
+    step:Number(p.step)||0,
+    tag:stageMeta[1],
+    fast:!!p.fast,
+    prev:p.prev||'',
+    detail:p.detail||stageMeta[0],
+    note:p.note||'',
+    mark:stageMeta[2],
+    autoHide:stageMeta[3]
+  })
+}
+
+function caption(t,cls='hint'){
+  if(!t){hideFlow();return}
+  // Keep structured task header/step/plan intact when plain stdout step lines arrive alongside @progress.
+  if(cls==='step'&&lastProg&&!['idle','done'].includes(lastProg.stage)){
+    if(/^(→|◆|…|✓)/.test(t))return
+  }
+  const meta={
+    partial:['正在聆听…','实时识别','“',4500],
+    final:['已收到指令','识别完成','“',6000],
+    step:['执行动态','',t.startsWith('✓')?'✓':'▸',5200],
+    done:['任务完成','完成','✓',4800],
+    alert:['需要留意','提醒','!',8500],
+    hint:['Sayhand','','•',4500]
+  }[cls]||['Sayhand','','•',4800]
+  renderFlow({
+    stage:cls,
+    task:meta[0],
+    tag:meta[1],
+    detail:cls==='partial'||cls==='final'?`${t}”`:t,
+    mark:meta[2],
+    autoHide:meta[3]
+  })
+}
+
 function release(){seq++;listening=false;$('main').classList.remove('listening');stream?.getTracks().forEach(t=>t.stop());ac?.close();ac=null;stream=null}
-async function listen(mic){
+async function listen(opts){
+  const mic=typeof opts==='string'?opts:(opts?.mic||'')
+  const gate=typeof opts==='object'?Number(opts?.gate)||0:0
   const id=++seq
   try{
     const s=await navigator.mediaDevices.getUserMedia({audio:{deviceId:mic?{exact:mic}:undefined,channelCount:1,echoCancellation:true,noiseSuppression:true}})
@@ -101,6 +174,7 @@ async function listen(mic){
     await ac.audioWorklet.addModule('pcm.js')
     if(seq!==id)return
     const w=new AudioWorkletNode(ac,'pcm')
+    if(gate>0)w.port.postMessage({gate})
     w.port.onmessage=({data})=>{
       if(seq!==id)return
       for(const x of data)level=Math.max(level,Math.min(1,Math.abs(x)/5500))
@@ -113,7 +187,7 @@ async function listen(mic){
       $('main').classList.add('listening')
       $('#dot').className='on'
       $('#label span').textContent='正在监听'
-      caption('已启用真实控制 · 连按两次 Esc 停止任务')
+      caption('已启用真实控制 · 连按两次 Esc 停止任务','hint')
     }
   }catch{if(seq===id)desk.action('failed')}
 }
@@ -127,6 +201,7 @@ desk.on((k,t)=>{
     if(live)$('#label small').textContent='实控 · '+t
     return
   }
+  if(k==='progress')return showProgress(t)
   if(k==='listen')return listen(t)
   if(k==='off'||k==='connecting'){
     live=k==='connecting'
@@ -137,10 +212,10 @@ desk.on((k,t)=>{
     $('#label span').textContent=live?'连接中':'Sayhand'
     if(live)$('#label small').textContent='实际控制'
   }
-  const cls=k==='partial'?'partial':k==='final'?'final':k==='alert'?'alert':k==='step'?(t?.startsWith('✓')?'step done':'step'):''
+  const cls=k==='partial'?'partial':k==='final'?'final':k==='alert'?'alert':k==='step'?(t?.startsWith('✓')?'done':'step'):'hint'
   caption(t,cls)
 })
 desk.profile().then(p=>{
   $('#label small').textContent=formatModel(p.model)
-  if(!p.voice||(p.model==='deepseek-flash'&&!p.brain))caption('首次使用 · 点击齿轮配置密钥')
+  if(!p.voice||(p.model==='deepseek-flash'&&!p.brain))caption('首次使用 · 点击齿轮配置密钥','hint')
 })

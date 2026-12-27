@@ -104,7 +104,8 @@ impl ConfirmIntent {
 }
 
 /// The longest silence of a request before the connection counts as dead: thinking makes none of it visible.
-const SILENT: Duration = Duration::from_secs(12);
+const SILENT_QUICK: Duration = Duration::from_secs(12);
+const SILENT: Duration = Duration::from_secs(22);
 const SILENT_THINKING: Duration = Duration::from_secs(60);
 
 /// Rules and functions as sent with every request, for inspection.
@@ -597,7 +598,18 @@ impl Vision {
     async fn run(&self, mut a: Ask, hold: Hold, size: &mut (u32, u32), on: &mut impl FnMut((u32, u32), ModelEv)) -> Result<()> {
         let t0 = Instant::now();
         let (quality, frame, back, views) = (self.quality, a.frame.clone(), std::mem::take(&mut a.back), std::mem::take(&mut a.views));
-        let silent = if a.think || self.provider.ponders() { SILENT_THINKING } else { SILENT };
+        let img_count = usize::from(frame.is_some()) + back.len() + views.len();
+        let base_silent = if a.frame.is_none() {
+            SILENT_QUICK
+        } else if a.think || self.provider.ponders() {
+            SILENT_THINKING
+        } else {
+            SILENT
+        };
+        // Scale timeout with image count so legitimate multi-image turns are never aborted early.
+        let silent = base_silent
+            .saturating_add(Duration::from_secs(6 * img_count.saturating_sub(1) as u64))
+            .min(SILENT_THINKING);
         *size = a.size;
         let whole = a.size;
         let cache = self.line.as_ref().map(|l| l.pictures.clone());
@@ -677,9 +689,7 @@ impl Vision {
                     bail!("{}", e.to_string().chars().take(300).collect::<String>())
                 }
                 _ => {
-                    if self.lenient() {
-                        on(*size, ModelEv::Alive);
-                    }
+                    on(*size, ModelEv::Alive);
                     reader.feed(&e, &mut |e| on(*size, e))?
                 }
             }

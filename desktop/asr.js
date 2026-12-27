@@ -7,6 +7,14 @@ function pcmBytes(data) {
   if (!ArrayBuffer.isView(data)) return Buffer.from(data)
   return Buffer.from(data.buffer,data.byteOffset,data.byteLength)
 }
+// Detect low-energy silence frames so soft backpressure can shed silence instead of dropping the ASR socket.
+function isQuietPcm(buf) {
+  if (buf.length < 2) return true
+  let sum = 0
+  const n = buf.length >> 1
+  for (let i = 0; i + 1 < buf.length; i += 2) sum += Math.abs(buf.readInt16LE(i))
+  return (sum / n) < 260
+}
 function frame(audio, payload, last=false) {
   const data = z.gzipSync(payload)
   const header = Buffer.from([0x11, audio ? (last ? 0x22 : 0x20) : 0x10, audio ? 1 : 0x11, 0,0,0,0,0])
@@ -75,8 +83,12 @@ function connect(key,pause,ready,report,fail) {
   socket.on('close',()=>{if(!ended)fail('豆包连接已断开，请重新开始')})
   return {
     push(data){
-      if(socket.bufferedAmount>64000)return fail('网络积压，已停止以免执行过期指令')
-      if(socket.readyState===1&&!ended)socket.send(frame(true,pcmBytes(data)))
+      if(socket.bufferedAmount>256000)return fail('网络积压，已停止以免执行过期指令')
+      if(socket.readyState!==1||ended)return
+      const raw=pcmBytes(data)
+      // Soft backpressure: shed silent frames above 48 KB (~1.5 s) so heavy screenshot uploads never kill ASR.
+      if(socket.bufferedAmount>48000&&isQuietPcm(raw))return
+      socket.send(frame(true,raw))
     },
     stop(){
       ended=true
@@ -85,4 +97,4 @@ function connect(key,pause,ready,report,fail) {
     }
   }
 }
-module.exports={pcmBytes,connect,collector,frame,decode}
+module.exports={pcmBytes,isQuietPcm,connect,collector,frame,decode}

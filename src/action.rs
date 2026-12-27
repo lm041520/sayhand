@@ -592,7 +592,10 @@ pub fn quick_tools(p: &Prompts, marks: bool, past: bool) -> Value {
         json!({"type": "function", "name": name, "description": p.tool(&format!("quick_{name}")), "strict": true,
             "parameters": {"type": "object", "properties": props, "required": required, "additionalProperties": false}})
     };
-    let mut all = vec![f("open_app", json!({"name": {"type": "string", "description": p.tool("quick_open_app_name")}}))];
+    let mut all = vec![
+        f("open_app", json!({"name": {"type": "string", "description": p.tool("quick_open_app_name")}})),
+        f("hotkey", json!({"keys": {"type": "string", "enum": ["win+d", "alt+tab", "f5", "alt+left", "alt+right"], "description": p.tool("quick_hotkey_keys")}})),
+    ];
     if marks {
         all.push(f("erase", json!({"id": {"type": "string", "description": p.tool("quick_erase_id")},
             "only": {"type": "boolean", "description": p.tool("quick_erase_only")}})));

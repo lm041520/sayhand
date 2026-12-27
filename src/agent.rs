@@ -353,28 +353,38 @@ impl Task {
     fn prompt(&self, screens: &str, seen: &Seen) -> String {
         let mut s = if screens.is_empty() { String::new() } else { format!("{screens}\n") };
         s += &self.said("What the user has said in this task", &self.heard);
+        let lines_heard: Vec<&str> = self.heard.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let anchors: Vec<&str> = self.steps.iter().filter(|st| st.aside()).map(|st| st.text.as_str()).collect();
-        if !anchors.is_empty() {
-            s += "Current plan and notes (keep following this until every part of the user's request is done):";
-            for a in anchors {
-                s += &format!("\n- {a}");
-            }
-            s.push('\n');
-        }
         let pitfalls: Vec<String> = self
             .steps
             .iter()
             .rev()
             .filter(|st| !st.aside() && (st.result.starts_with("failed") || st.unmoved))
-            .take(4)
+            .take(5)
             .map(|st| format!("{} -> {}", st.text, st.result))
             .collect();
-        if !pitfalls.is_empty() {
-            s += "Already tried without effect (avoid repeating, try a different approach):";
-            for p in pitfalls.into_iter().rev() {
-                s += &format!("\n- {p}");
+        let real_done = self.steps.iter().filter(|st| !st.aside() && !st.text.starts_with("wait(")).count();
+        if lines_heard.len() > 1 || !anchors.is_empty() || !pitfalls.is_empty() || real_done >= 3 {
+            s += "Working memory (persists across screenshots; keep following until every item is done):\n";
+            if let Some(first) = lines_heard.first() {
+                s += &format!("- Goal: {}\n", clip(first, 140));
             }
-            s.push('\n');
+            if lines_heard.len() > 1 {
+                let updates: Vec<String> = lines_heard.iter().skip(1).rev().take(3).rev().map(|u| clip(u, 100)).collect();
+                s += &format!("- Later refinements: {}\n", updates.join(" / "));
+            }
+            if !anchors.is_empty() {
+                s += "- Plan & collected notes:\n";
+                for a in anchors.iter().rev().take(8).rev() {
+                    s += &format!("    * {a}\n");
+                }
+            }
+            if !pitfalls.is_empty() {
+                s += "- Already tried without effect (avoid repeating, try a different approach):\n";
+                for p in pitfalls.into_iter().rev() {
+                    s += &format!("    * {p}\n");
+                }
+            }
         }
         s += "Steps so far:";
         if self.steps.is_empty() {
@@ -517,6 +527,10 @@ struct Flight {
     first: Option<u64>,
     /// Last elapsed-seconds milestone announced as "思考中" on desktop orb.
     thinking_shown: u64,
+    /// Number of images uploaded in this request (used to suppress hedge double-uploads on multi-image turns).
+    images: usize,
+    /// True once the server has started streaming events (headers/first byte received).
+    responded: bool,
 }
 
 impl Drop for Flight {
@@ -548,6 +562,8 @@ struct Acting {
     pressed: Vec<(i32, i32)>,
     /// It is carried out even where its targets have changed since.
     insist: bool,
+    /// Originated from the fast 0.5s `quick` text-only channel.
+    fast: bool,
 }
 
 struct Queued {
@@ -755,6 +771,8 @@ pub struct Agent {
     past: VecDeque<Past>,
     /// What Live said to itself last.
     said: (Instant, String),
+    /// Last `@progress` JSON line emitted to the desktop UI (for deduplication).
+    last_progress: String,
 }
 
 pub struct Parts {
@@ -860,6 +878,63 @@ impl Agent {
             counter: 1,
             past: VecDeque::new(),
             said: (now, String::new()),
+            last_progress: String::new(),
+        }
+    }
+
+    fn emit_progress(&mut self, stage: &str, detail: &str, fast: bool, secs: u64) {
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_none() {
+            return;
+        }
+        let task_title = self
+            .name
+            .clone()
+            .or_else(|| {
+                self.task
+                    .heard
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(|l| clip(l, 16))
+            })
+            .unwrap_or_default();
+        let step = self
+            .task
+            .steps
+            .iter()
+            .filter(|s| !s.aside() && !s.text.starts_with("wait(") && !s.text.starts_with("pause("))
+            .count();
+        let prev = self
+            .task
+            .steps
+            .iter()
+            .rev()
+            .find(|s| !s.aside() && s.result != STARTED && !s.label.is_empty() && !s.text.starts_with("wait(") && !s.text.starts_with("pause("))
+            .map(|s| clip(&s.label, 28))
+            .unwrap_or_default();
+        let note = self
+            .task
+            .steps
+            .iter()
+            .rev()
+            .find(|s| s.text.starts_with("take_note("))
+            .map(|s| clip(s.label.strip_prefix("记下：").unwrap_or(&s.label), 46))
+            .unwrap_or_default();
+        let payload = json!({
+            "stage": stage,
+            "task": task_title,
+            "step": step,
+            "detail": clip(detail, 64),
+            "prev": prev,
+            "note": note,
+            "secs": secs,
+            "fast": fast,
+        })
+        .to_string();
+        if payload != self.last_progress {
+            self.last_progress = payload.clone();
+            println!("@progress {payload}");
         }
     }
 
@@ -1531,14 +1606,46 @@ impl Agent {
         self.vision.line.as_ref().filter(|_| self.cfg.model.session && usable)
     }
 
+    fn is_stalled(&self) -> bool {
+        let recent_real: Vec<&Step> = self
+            .task
+            .steps
+            .iter()
+            .rev()
+            .filter(|s| {
+                !s.aside()
+                    && !s.result.is_empty()
+                    && !s.result.starts_with("skipped")
+                    && !s.text.starts_with("wait(")
+                    && !s.text.starts_with("pause(")
+                    && !s.text.starts_with("hotkey(ctrl+a)")
+                    && !s.text.starts_with("hotkey(enter)")
+            })
+            .take(6)
+            .collect();
+        if recent_real.len() >= 3
+            && recent_real[0].unmoved
+            && recent_real[1].unmoved
+            && recent_real[2].unmoved
+            && recent_real[1].text == recent_real[0].text
+            && recent_real[2].text == recent_real[0].text
+        {
+            return true;
+        }
+        // Catch alternating multi-step bursts (e.g. double_click + type_text loops in Blender) where >=3 of last 6 actions had no effect.
+        recent_real.len() >= 3
+            && recent_real[0].unmoved
+            && recent_real[1].unmoved
+            && recent_real.iter().filter(|s| s.unmoved).count() >= 3
+    }
+
     fn desktop_effort(&self, quick: bool) -> Option<(&'static str, &'static str)> {
         if self.cfg.provider.name != "openai" { return None; }
         let policy = crate::reasoning::desktop()?;
         let task = &self.task;
         let recent = task.steps.iter().rev().filter(|s| !s.aside() && !s.result.is_empty() && !s.result.starts_with("skipped"));
         let failures = recent.clone().take_while(|s| s.result.starts_with("failed")).count();
-        let mut last = recent.take(3);
-        let stalled = last.next().is_some_and(|s| s.unmoved && last.filter(|x| x.unmoved && x.text == s.text).count() == 2);
+        let stalled = self.is_stalled();
         let (level, why) = policy.choose(task.heard.lines().last().unwrap_or(""), task.led < task.heard.len(),
             failures, stalled, quick);
         Some((level.name(), why))
@@ -1620,7 +1727,7 @@ impl Agent {
         }
         let recent_fail = self.task.steps.iter().rev().find(|s| !s.aside() && !s.result.is_empty() && !s.result.starts_with("skipped"))
             .is_some_and(|s| s.result.starts_with("failed") || s.unmoved);
-        let retry = (self.task.trouble >= 2 || recent_fail) && self.cfg.provider.name == "deepseek"
+        let retry = (self.task.trouble >= 2 || recent_fail || self.is_stalled()) && self.cfg.provider.name == "deepseek"
             && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
         let route = self.desktop_effort(false);
         let effort = route.map(|r| r.0);
@@ -1642,6 +1749,14 @@ impl Agent {
         text += &(self.murmur() + &self.marks_text(&frame, size));
         text += &self.notes(why, long.then(|| acts - self.task.spoken.1), think);
         text += &self.state(&frame, size);
+        // P2: Fallback read-only UI Automation control anchors only after an unmoved click or right-click popup.
+        if !looks && self.opts.sim.is_none() && !cfg!(test)
+            && let Some(last) = self.task.steps.iter().rfind(|s| !s.mark && !s.aside())
+            && (last.unmoved || last.text.starts_with("right_click("))
+            && let Some(pt) = last.point
+        {
+            text += &crate::uia::nearby_hint(pt, &frame, size);
+        }
         let link = conn.map(|conn| Link {
             conn,
             from: from_head.map(|h| h.at.clone()),
@@ -1649,6 +1764,9 @@ impl Agent {
             previous: from_head.and_then(|h| h.known.effort),
             thinking: from_head.is_some_and(|h| h.known.think),
         });
+        if !looks {
+            self.emit_progress(if think { "planning" } else { "thinking" }, if think { "规划步骤…" } else { "观察屏幕…" }, false, 0);
+        }
         self.launch(id, why, Ask { frame: Some(frame), back, text, marks: (false, false), views, think, effort, size, link }, hold, basis, known);
     }
 
@@ -1708,6 +1826,29 @@ impl Agent {
         if warn_zoom {
             text += "\n已经看过局部放大图了，不要继续重复调用 look_closer 放大同一区域；请直接按最新整屏截图坐标点击，或改用键盘快捷键推进。";
         }
+        // Layer 2: Pre-compaction memory flush at 80% token watermark + Scroll-and-Digest nudge.
+        if desktop_pipe && !after_marks(why) {
+            let flush_at = (self.cfg.provider.keep_tokens * 4) / 5;
+            if self.head.as_ref().is_some_and(|h| h.tokens >= flush_at) {
+                text += "\n上下文即将达到上限并清理旧图：如果当前画面里有尚未汇总的关键信息（评论、数字、结论等），请先用 take_note 简明记下要点，以免下一轮清理旧图后丢失。";
+            }
+            let recent_scrolls = self
+                .task
+                .steps
+                .iter()
+                .rev()
+                .filter(|s| !s.text.starts_with("wait(") && !s.text.starts_with("pause("))
+                .take_while(|s| !s.text.starts_with("take_note("))
+                .take(4)
+                .filter(|s| s.text.starts_with("scroll("))
+                .count();
+            if recent_scrolls >= 2 {
+                text += "\n你已连续滚动了多屏；若正在阅读或汇总页面内容（如评论区、文章、列表），请顺手用 take_note 记下当前屏要点，收集够代表性内容后直接用 reply 总结回复，无需无限往下翻。";
+            }
+            if self.is_stalled() {
+                text += "\n最近连续多步操作（点击或输入）均未引起画面变化（changed: false），不要再在相同坐标用相同方式重复；请换用单击选中、键盘快捷键、菜单入口或调整目标位置。";
+            }
+        }
         if why == "preview" {
             text += "\n用户这句话还没说完。只做可逆的铺垫动作（打开软件、切窗口、点选目标会话或标签页、把光标点进搜索框或输入框），不要提前输入大段正文，也不要执行发送、删除、保存或付款。";
         }
@@ -1756,8 +1897,9 @@ impl Agent {
         let ours = self.task.holding();
         let held = if ours.is_empty() { held } else { vec![] };
         let ours = if ours.is_empty() { String::new() } else { format!(" You still hold down {}.", ours.join(", ")) };
+        let desktop_sensor = if self.opts.sim.is_none() && !cfg!(test) { crate::desktop_state::summary() } else { String::new() };
         format!(
-            "\nIt is {}. Nothing on the screen has changed for {} ms. The user's mouse pointer is at ({x}, {y}), and they hold down {}.{ours}{}",
+            "\nIt is {}. Nothing on the screen has changed for {} ms. The user's mouse pointer is at ({x}, {y}), and they hold down {}.{ours}{}{desktop_sensor}",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
             frame.at.elapsed().as_millis(),
             if held.is_empty() { "nothing".into() } else { held.join(", ") },
@@ -1886,6 +2028,7 @@ impl Agent {
         };
         self.task.steps.push(Step { flight, call, private: true, mark: true, ..Step::plain(id, &a.describe(), &label, result) });
         (self.task.engaged, self.task.touched) = (true, Instant::now());
+        self.emit_progress("acting", &label, false, 0);
     }
 
     /// The same for a quick question, which cannot change them: enough to know which one the user means.
@@ -2007,12 +2150,13 @@ impl Agent {
             println!("@reasoning {level}");
         }
         let (quick, think, lined) = (ask.frame.is_none(), ask.think, ask.link.is_some());
+        let images = usize::from(ask.frame.is_some()) + ask.back.len() + ask.views.len();
         let http_line = lined && self.vision.line.as_ref().is_some_and(|l| l.is_http());
         let (vision, tx) = (self.vision.clone(), self.tx.clone());
         let h = tokio::spawn(async move { vision.ask(ask, hold, |size, e| drop(tx.send(Ev::Model(id, size, e)))).await });
         // Abort stateless requests AND dropped non-won HTTP-line requests (DeepSeek) so superseded turns don't burn tokens in the background.
         let abort = (!lined || http_line).then(|| h.abort_handle());
-        self.flights.insert(id, Flight { t0: Instant::now(), why, basis, abort, lined, known, won: false, quick, got: false, used: false, hedged: false, think, waits: None, alive: Instant::now(), heard_of: Instant::now(), misread: false, first: None, thinking_shown: 0 });
+        self.flights.insert(id, Flight { t0: Instant::now(), why, basis, abort, lined, known, won: false, quick, got: false, used: false, hedged: false, think, waits: None, alive: Instant::now(), heard_of: Instant::now(), misread: false, first: None, thinking_shown: 0, images, responded: false });
     }
 
     fn foreground(&self) -> u64 {
@@ -2027,6 +2171,7 @@ impl Agent {
         }
         let Some(f) = self.flights.get_mut(&id).filter(|f| !f.used) else { return false };
         f.won = true;
+        let fast = f.quick;
         let basis = f.basis.clone();
         self.flights.retain(|&k, _| k == id);
         self.halted = false;
@@ -2034,7 +2179,7 @@ impl Agent {
         let generation = self.generation.load(Ordering::Relaxed);
         self.dirty = false;
         let (seen, front) = (basis.clone(), basis.foreground);
-        self.acting = Some(Acting { flight: id, generation, basis, running: None, seen, front, queue: VecDeque::new(), closed: false, idle: None, pressed: vec![], insist: false });
+        self.acting = Some(Acting { flight: id, generation, basis, running: None, seen, front, queue: VecDeque::new(), closed: false, idle: None, pressed: vec![], insist: false, fast });
         true
     }
 
@@ -2067,13 +2212,25 @@ impl Agent {
             ModelEv::Aim { x, y } => {
                 f.got = true;
                 if !only_marks && mine && self.marking.as_ref().is_none_or(|m| !m.drew) && self.claim(id) {
+                    if self.marking.is_some()
+                        && let Some(act) = self.acting.as_mut()
+                    {
+                        let rev = self.ink.watch.rev();
+                        act.basis.marks = rev;
+                        act.seen.marks = rev;
+                    }
                     let a = self.acting.as_ref().expect("claimed");
                     let (x, y) = frame.to_desktop(x, y, size);
                     let _ = self.jobs.send(Job::Aim { gen_: a.generation, x, y, basis: a.basis.clone() });
                 }
             }
-            ModelEv::Coming => f.alive = Instant::now(),
-            ModelEv::Alive => {}
+            ModelEv::Coming => {
+                f.responded = true;
+                f.alive = Instant::now();
+            }
+            ModelEv::Alive => {
+                f.responded = true;
+            }
             ModelEv::Misread { name, written, call } => {
                 f.got = true;
                 let fields: Vec<_> = fields(&written).closed.into_iter().map(|f| f.0).collect();
@@ -2177,8 +2334,29 @@ impl Agent {
                         }
                     }
                     a => {
+                        if f.quick {
+                            let allowed = match &a {
+                                Action::OpenApp { .. } => true,
+                                Action::Hotkey { keys } => matches!(
+                                    keys.to_ascii_lowercase().as_str(),
+                                    "win+d" | "alt+tab" | "f5" | "alt+left" | "alt+right"
+                                ),
+                                _ => false,
+                            };
+                            if !allowed {
+                                self.log.ev("ignored", json!({"id": id, "action": a.name()}));
+                                return;
+                            }
+                        }
                         if self.claim(id) && self.acting.as_ref().is_some_and(|a| !a.closed) {
-                            self.marking = None;
+                            if self.marking.take().is_some()
+                                && let Some(act) = self.acting.as_mut()
+                            {
+                                // Our own erase / corner reply bumped marks.rev(); refresh basis so Executor doesn't reject the click as stale.
+                                let rev = self.ink.watch.rev();
+                                act.basis.marks = rev;
+                                act.seen.marks = rev;
+                            }
                             self.task.led_to(words, thought);
                             self.begin(a.with_points(|p| frame.to_desktop(p.0, p.1, size)), call, false);
                         }
@@ -2205,7 +2383,8 @@ impl Agent {
                 if f.lined {
                     self.line_failures = 0;
                 }
-                if f.won {
+                if f.won || (waits.is_some() && !f.quick && place.is_some() && self.vision.line.as_ref().is_some_and(|l| l.single())) {
+                    // On OpenAI single-lane WS, adopt pure `wait` answers too so we continue from the latest response_id instead of wiping cache via `anew("superseded")`.
                     self.adopt(id, f.known.clone(), place, calls, tokens);
                 } else if let Some(p) = place
                     && self.vision.line.as_ref().is_some_and(|l| l.single())
@@ -2361,10 +2540,22 @@ impl Agent {
             }
             return;
         }
+        self.emit_progress("waiting", "等待画面加载…", false, 0);
         let (store, tx, task) = (self.store.clone(), self.tx.clone(), self.task.id);
         let q = Duration::from_millis(self.cfg.screen.quiet_ms);
-        let patient = Settle::patient(q);
-        let (since, s) = if news { (now - q, Settle { first: q, max: patient.max + q, ..patient }) } else { (now, patient) };
+        let mut patient = Settle::patient(q);
+        let desktop_pipe = std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+        let (since, s) = if desktop_pipe {
+            // Let web pages / video players settle cleanly; never return in 4 ms when `news` is true.
+            patient.quiet = patient.quiet.max(Duration::from_millis(350));
+            patient.first = if news { Duration::from_millis(700) } else { patient.first.max(Duration::from_millis(1800)) };
+            patient.max = patient.max.max(Duration::from_millis(3500));
+            (now, patient)
+        } else if news {
+            (now - q, Settle { first: q, max: patient.max + q, ..patient })
+        } else {
+            (now, patient)
+        };
         std::thread::spawn(move || {
             store.settle(since, s, || false);
             let _ = tx.send(Ev::ScreenWaited(task));
@@ -2381,6 +2572,7 @@ impl Agent {
     fn finish(&mut self) {
         if self.task.finished.is_none() {
             self.task.finished = Some(Instant::now());
+            self.emit_progress("done", "已完成", false, 0);
             (self.name, self.task.step, self.task.told) = (None, false, false);
             self.tell("做完了");
             say!("✓ 完成");
@@ -2498,6 +2690,14 @@ impl Agent {
         if result.starts_with("failed") { say!("→ {label}（失败）") } else if let Action::Reply { text, .. } = &a { say!("→ 回复：{}", text.trim()) } else { say!("→ {label}") }
         self.task.steps.push(Step { flight, private: a.private(), mark: true, made, call: call.unwrap_or_default(), ..Step::plain(id, &a.describe(), &label, result) });
         (self.task.engaged, self.task.touched) = (true, Instant::now());
+        let fast = self.acting.as_ref().is_some_and(|ac| ac.fast);
+        if matches!(a, Action::Reply { finished: true, .. }) {
+            if let Action::Reply { text, .. } = &a {
+                self.emit_progress("done", text.trim(), fast, 0);
+            }
+        } else {
+            self.emit_progress("acting", &label, fast, 0);
+        }
         true
     }
 
@@ -2538,6 +2738,12 @@ impl Agent {
         } else if m.drew {
             // the task goes on, and the picture for the next step shows the marks as well
             self.look = Some((Instant::now(), "next step"));
+        } else if m.why == "quick"
+            && self.ink.watch.seen().marks.is_empty()
+            && self.task.heard.lines().last().is_some_and(|l| phrases::is_standalone_short(l, 14))
+        {
+            self.finish();
+            self.rest();
         } else if m.why != "quick" || self.task.silence_looks == SILENCE_LOOKS {
             // after a quick "擦掉" the look that a short silence brings anyway sees whether anything is left to do
             self.ask("next step");
@@ -2749,7 +2955,15 @@ impl Agent {
 
     /// Everything the answer wanted has been done.
     fn row_over(&mut self) {
-        if self.acting.take().is_some() {
+        if let Some(a) = self.acting.take() {
+            let quick_hotkey_done = a.fast
+                && self.task.steps.last().is_some_and(|s| s.flight == a.flight && s.text.starts_with("hotkey("))
+                && self.task.heard.lines().last().is_some_and(|l| phrases::is_standalone_short(l, 10));
+            if quick_hotkey_done {
+                self.finish();
+                self.rest();
+                return;
+            }
             self.after_step("next step");
         }
     }
@@ -2776,13 +2990,15 @@ impl Agent {
         if let Some(f) = self.flights.get_mut(&a.flight) {
             f.used = true;
         }
-        let (flight, point) = (a.flight, action.point());
+        let (flight, point, fast) = (a.flight, action.point(), a.fast);
         a.idle = None;
+        let label = action.label();
         let job = Job::Do { gen_: a.generation, step: id, action: action.clone(), basis: a.basis.clone(), follows: row };
         a.pressed.extend(point);
-        self.task.steps.push(Step { flight, point, call, private: action.private(), ..Step::plain(id, &action.describe(), &action.label(), STARTED) });
+        self.task.steps.push(Step { flight, point, call, private: action.private(), ..Step::plain(id, &action.describe(), &label, STARTED) });
         self.announce();
         let _ = self.jobs.send(job);
+        self.emit_progress("acting", &label, fast, 0);
     }
 
     fn on_executed(&mut self, o: Outcome) {
@@ -2812,7 +3028,8 @@ impl Agent {
             Kind::Aborted { typed } => format!("stopped after {typed} characters"),
             Kind::Failed((why, _)) => format!("failed: {why}"),
         };
-        st.unmoved = o.kind == Kind::Done { changed: false } && ["click(", "double_click(", "right_click("].iter().any(|k| st.text.starts_with(k));
+        st.unmoved = o.kind == Kind::Done { changed: false }
+            && ["click(", "double_click(", "right_click(", "type_text("].iter().any(|k| st.text.starts_with(k));
         let shown = if st.private { self.log.private_step(&st.text) } else { json!(st.text) };
         let since = |t: Instant| t.saturating_duration_since(self.task.last_heard).as_millis() as u64;
         // a step that waited for the full time: where did the screen keep moving?
@@ -2934,6 +3151,7 @@ impl Agent {
         }
         let id = self.next_id();
         let task = std::mem::replace(&mut self.task, Task::new(id, matches!(self.hearing, Hearing::Held(_))));
+        self.emit_progress("idle", "", false, 0);
         if task.engaged || !task.steps.is_empty() {
             self.log.ev("task_end", json!({"why": why, "steps": task.steps.len()}));
             self.remember(task, by_user);
@@ -2971,6 +3189,7 @@ impl Agent {
             format!("{say}“确认”{or}或按 {key} 执行，{say}“不要”{or}取消")
         };
         say!("需要确认：{what}\n  {hint}");
+        self.emit_progress("confirm", &what, false, 0);
         self.log.ev("confirm_asked", json!({"what": self.log.private(&what)}));
         self.task.steps.push(Step { flight: id, call, private: true, ..Step::plain(step, &format!("ask_confirm({what:?})"), "", "waiting for the user") });
         self.confirm = Some(Confirm { step, since: Instant::now(), heard: self.task.heard.len(), what: what.clone() });
@@ -3058,6 +3277,7 @@ impl Agent {
                     self.log.ev("takeover", json!({"what": format!("{touch:?}")}));
                     let how = if self.whole() { format!("{}继续", self.how_to_talk()) } else { "说话继续".into() };
                     say!("‖ 已暂停（{touch}），{how}");
+                    self.emit_progress("paused", &format!("已暂停（{touch}）· {how}"), false, 0);
                 }
                 self.on_user_touch(touch);
             }
@@ -3070,19 +3290,22 @@ impl Agent {
         self.counter += 1;
         let id = self.counter as usize;
         let text = Action::LookBack { pages: pages.clone() }.describe();
+        let desktop_pipe = std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
+        let max_back = if desktop_pipe { 2 } else { BACK_MOST };
+        let keep_for = if desktop_pipe { 1 } else { BACK_FOR };
         let shown = |p: &i32| self.task.back.iter().any(|b| b.0 == *p);
-        let found: Vec<_> = pages.iter().take(BACK_MOST).filter_map(|&p| Some((p, self.pages.get(p)?))).collect();
+        let found: Vec<_> = pages.iter().take(max_back).filter_map(|&p| Some((p, self.pages.get(p)?))).collect();
         let result = match () {
             _ if found.is_empty() => "failed: there is no such earlier screen".to_string(),
             _ if pages.iter().all(shown) => "it is shown already".into(),
-            _ if self.flights.get(&flight).is_some_and(|f| f.lined) => "done, shown together with the next screenshot".into(),
-            _ => format!("done, shown together with the next {BACK_FOR} screenshots"),
+            _ if self.flights.get(&flight).is_some_and(|f| f.lined) || keep_for == 1 => "done, shown together with the next screenshot".into(),
+            _ => format!("done, shown together with the next {keep_for} screenshots"),
         };
         self.log.ev("look_back", json!({"pages": pages, "found": found.len()}));
         say!("→ 查看之前的画面（{} 张）", found.len());
         self.task.steps.push(Step { flight, call, mark: true, ..Step::plain(id, &text, "", &result) });
         if !found.is_empty() {
-            (self.task.back, self.task.back_for) = (found, BACK_FOR);
+            (self.task.back, self.task.back_for) = (found, keep_for);
         }
         self.task.touched = Instant::now();
         self.ask("looked back");
@@ -3092,6 +3315,10 @@ impl Agent {
     fn look_closer(&mut self, flight: u64, call: String, part: Option<[i32; 4]>) {
         self.counter += 1;
         let (id, a) = (self.counter as usize, Action::LookCloser { part });
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            // Never stack old look_back pages together with a new look_closer crop (prevents 5-6 image upload spikes).
+            (self.task.back, self.task.back_for) = (vec![], 0);
+        }
         let sharp = self.flights.get(&flight).is_some_and(|f| f.known.sharp);
         let result = match () {
             _ if self.vision.case.parts => "done, that part comes enlarged with the next screenshot",
@@ -3229,9 +3456,9 @@ impl Agent {
         let waiting = self.task.waiting.is_some();
         let calm = self.acting.is_none() && self.flights.is_empty() && self.look.is_none() && self.held.is_none() && self.put_off.is_none() && !self.listening();
         let free = calm && self.confirm.is_none();
-        // a good moment to let the old pictures go
+        // a good moment to let the old pictures go (never while actively waiting for a page/app to finish loading)
         let long = (self.cfg.provider.keep_tokens as f64 * REST_SHARE) as u64;
-        if free && quiet > REST_FOR && self.task.touched.elapsed() > REST_FOR && self.head.as_ref().is_some_and(|h| h.tokens > long) {
+        if free && !waiting && quiet > REST_FOR && self.task.touched.elapsed() > REST_FOR && self.head.as_ref().is_some_and(|h| h.tokens > long) {
             self.begin_anew("at rest");
         }
         let done_clear = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() { Duration::from_secs(12) } else { DONE_CLEAR };
@@ -3297,21 +3524,39 @@ impl Agent {
         let mut hedge = Duration::from_millis(self.cfg.model.hedge_ms);
         static DESKTOP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some());
         if *DESKTOP && self.acting.is_none() {
+            let mut announce = None;
             if let Some(f) = self.flights.values_mut().find(|f| !f.quick && !f.got && !f.looks() && f.t0.elapsed() >= Duration::from_millis(2500)) {
                 let secs = f.t0.elapsed().as_secs().max(3);
                 if f.thinking_shown == 0 || secs >= f.thinking_shown + 2 {
                     f.thinking_shown = secs;
-                    say!("… 思考中 ({secs}s)");
+                    announce = Some((secs, f.responded));
+                }
+            }
+            if let Some((secs, responded)) = announce {
+                if responded {
+                    say!("… 深度思考中 ({secs}s)");
+                    self.emit_progress("thinking", &format!("深度思考中 {secs}s"), false, secs);
+                } else {
+                    say!("… 等待服务器响应 ({secs}s)");
+                    self.emit_progress("thinking", &format!("等待服务器响应 {secs}s"), false, secs);
                 }
             }
         }
+        let single_ws = self.vision.line.as_ref().is_some_and(|l| l.single());
         if *DESKTOP && self.cfg.model.hedge_ms == 2500 {
-            hedge = Duration::from_millis(if self.line().and_then(|l| l.number()).is_some() { 6000 } else { 4500 });
+            // Avoid premature HTTP hedging on OpenAI single-lane WS (it ejects subsequent turns off WS and wipes cache).
+            hedge = Duration::from_millis(if single_ws {
+                12000
+            } else if self.line().and_then(|l| l.number()).is_some() {
+                6000
+            } else {
+                4500
+            });
         }
         let racing = self.flights.values().any(|f| f.why == "hedge" && !f.used);
-        // one that can be heard thinking is not late
+        // one that can be heard thinking is not late; never hedge multi-image uploads (avoids uplink congestion)
         let (ponders, heard) = (self.cfg.provider.ponders(), self.vision.lenient());
-        let late = self.flights.values_mut().filter(|f| !racing && f.why != "hedge" && !f.used && !f.quick && !f.think && !ponders && !f.looks() && !f.got && !f.hedged && if heard { f.heard_of } else { f.t0 }.elapsed() > hedge).map(|f| f.hedged = true).count();
+        let late = self.flights.values_mut().filter(|f| !racing && f.why != "hedge" && !f.used && !f.quick && !f.think && f.images <= 1 && !ponders && !f.looks() && !f.got && !f.hedged && if heard { f.heard_of } else { f.t0 }.elapsed() > hedge).map(|f| f.hedged = true).count();
         if late > 0 && self.acting.is_none() {
             self.ask("hedge");
         }

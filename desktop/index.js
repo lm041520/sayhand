@@ -21,7 +21,7 @@ const notify=(kind,text)=>{
 const reveal=s=>s?safeStorage.decryptString(Buffer.from(s,'base64')):''
 const secret=s=>safeStorage.encryptString(s).toString('base64')
 function settings(){
-  return {policy:cfg.policy,model:cfg.model,pause:cfg.pause,mic:cfg.mic,voice:!!(cfg.voice||process.env.DOUBAO_API_KEY),
+  return {policy:cfg.policy,model:cfg.model,pause:cfg.pause,gate:Number(cfg.gate)||0,mic:cfg.mic,voice:!!(cfg.voice||process.env.DOUBAO_API_KEY),
     brain:!!(cfg.brain||process.env.DEEPSEEK_API_KEY),top:cfg.top,showProcess:cfg.showProcess!==false}
 }
 function windowFor(page,width,height,isOrb=false){
@@ -42,14 +42,24 @@ function configure(){
     panel.once('ready-to-show',()=>panel?.show())
   }else panel.show()
 }
-function finish(s,msg){
+function logDesktop(msg){
+  try{
+    const dir=path.join(path.dirname(exe),'logs')
+    fs.mkdirSync(dir,{recursive:true})
+    fs.appendFileSync(path.join(dir,'desktop.log'),`${new Date().toISOString()} ${msg}\n`)
+  }catch{}
+}
+function finish(s,msg,isAlert=false){
   if(active!==s||s.done)return
   s.done=true
+  logDesktop(`finish: ${msg}`)
   clearTimeout(s.timer)
   clearTimeout(s.mergeTimer)
+  clearTimeout(s.reconnTimer)
   clearInterval(s.pin)
   s.ws?.stop()
   notify('off',msg)
+  if(isAlert)notify('alert',msg)
   if(s.child){
     s.child.stdin.end()
     s.fuse=setTimeout(()=>{if(s.child.exitCode===null)s.child.kill()},6000)
@@ -61,50 +71,16 @@ function launch(){
   if(accountBusy)return notify('hint','请先完成浏览器授权')
   if(active)return notify('hint','正在释放上一会话，请稍后再试')
   if(!settings().voice||(cfg.model==='deepseek-flash'&&!settings().brain))return configure()
-  const s=active={}
+  const s=active={reconnects:0,wsReady:false}
   s.pin=setInterval(()=>{if(cfg?.top)pinOrb()},900)
-  const fail=m=>finish(s,m)
+  const fail=m=>finish(s,m,true)
   try{
     const key=reveal(cfg.voice)||process.env.DOUBAO_API_KEY
     const brain=reveal(cfg.brain)||process.env.DEEPSEEK_API_KEY
+    logDesktop(`launch: model=${cfg.model} pause=${cfg.pause} gate=${Number(cfg.gate)||0}`)
     notify('connecting','正在连接豆包')
     s.timer=setTimeout(()=>fail('连接超时，请检查网络'),25000)
-    s.ws=asr.connect(key,cfg.pause,async()=>{
-      if(s.done)return
-      const gpt=cfg.model!=='deepseek-flash'
-      const baseEnv={...process.env,SAYHAND_DESKTOP_MODEL:cfg.model,SAYHAND_DESKTOP_PIPE:'1'}
-      if(gpt){
-        delete baseEnv.DEEPSEEK_API_KEY
-        baseEnv.SAYHAND_GPT_POLICY=cfg.policy
-      }
-      else baseEnv.DEEPSEEK_API_KEY=brain
-      delete baseEnv.DOUBAO_API_KEY
-      const env=await require('./account').envWithProxy(gpt?'https://api.openai.com':'https://api.deepseek.com',baseEnv)
-      if(s.done)return
-      const p=s.child=spawn(exe,['run','--provider',gpt?'openai':'deepseek','--auth',gpt?'chatgpt':'api_key','--execute','--start'],{
-        windowsHide:true,cwd:path.dirname(exe),env})
-      p.on('error',()=>{fail('执行器启动失败，请重新构建');if(active===s)active=null})
-      p.stdin.on('error',()=>fail('已断开执行器'))
-      p.stderr.resume()
-      require('node:readline').createInterface({input:p.stdout}).on('line',line=>{
-        if(s.done)return
-        if(gpt&&/^@reasoning (none|low|medium|high)$/.test(line))notify('reasoning',line.split(' ')[1])
-        if(line==='@desktop-ready'){
-          clearTimeout(s.timer)
-          notify('listen',cfg.mic)
-          s.timer=setTimeout(()=>fail('麦克风没有返回音频'),12000)
-        }else if(line.startsWith('○ 会话已关闭'))fail('会话已结束')
-        else if(/^(需要确认|错误|已达到费用)/.test(line))notify('alert',line.slice(0,120))
-        else if(/^(◆|■|‖|！|✓|→|…)/.test(line)){
-          if(cfg.showProcess!==false)notify('step',line.slice(0,110))
-        }
-      })
-      p.on('close',()=>{
-        clearTimeout(s.fuse)
-        if(active===s){s.child=null;fail('执行器退出，请检查模型权限或重新登录');active=null}
-        if(closing)app.quit()
-      })
-    },(text,final)=>{
+    const onSpeech=(text,final)=>{
       if(s.done||!s.live||!s.child)return
       const flush=()=>{
         clearTimeout(s.mergeTimer);s.mergeTimer=null
@@ -140,19 +116,90 @@ function launch(){
         clearTimeout(s.mergeTimer)
         s.mergeTimer=setTimeout(flush,420)
       }else flush()
-    },fail)
+    }
+    const onWsFail=msg=>{
+      if(s.done)return
+      logDesktop(`asr_error: ${msg}`)
+      const fatal=/401|403|429|密钥无效|拒绝连接/.test(msg)||(/服务错误/.test(msg)&&!/45000081/.test(msg))
+      // Once sayhand.exe is running, transparently reconnect Doubao ASR instead of killing the active task!
+      if(s.child&&!fatal&&s.reconnects<6){
+        s.wsReady=false
+        s.ws?.stop()
+        s.reconnects++
+        const delay=Math.min(1000*(1<<(s.reconnects-1)),8000)
+        logDesktop(`asr_reconnect #${s.reconnects} in ${delay}ms`)
+        notify('hint',`语音连接波动，正在自动重连 (${s.reconnects}/6)…`)
+        clearTimeout(s.reconnTimer)
+        s.reconnTimer=setTimeout(()=>{
+          if(s.done||!s.child)return
+          s.ws=asr.connect(key,cfg.pause,()=>{
+            if(s.done)return
+            s.reconnects=0
+            s.wsReady=true
+            logDesktop('asr_reconnected')
+            notify('hint','语音连接已恢复')
+          },onSpeech,onWsFail)
+        },delay)
+        return
+      }
+      fail(msg)
+    }
+    s.ws=asr.connect(key,cfg.pause,async()=>{
+      if(s.done)return
+      s.wsReady=true
+      const gpt=cfg.model!=='deepseek-flash'
+      const baseEnv={...process.env,SAYHAND_DESKTOP_MODEL:cfg.model,SAYHAND_DESKTOP_PIPE:'1'}
+      if(gpt){
+        delete baseEnv.DEEPSEEK_API_KEY
+        baseEnv.SAYHAND_GPT_POLICY=cfg.policy
+      }
+      else baseEnv.DEEPSEEK_API_KEY=brain
+      delete baseEnv.DOUBAO_API_KEY
+      const env=await require('./account').envWithProxy(gpt?'https://api.openai.com':'https://api.deepseek.com',baseEnv)
+      if(s.done)return
+      const p=s.child=spawn(exe,['run','--provider',gpt?'openai':'deepseek','--auth',gpt?'chatgpt':'api_key','--execute','--start'],{
+        windowsHide:true,cwd:path.dirname(exe),env})
+      p.on('error',()=>{fail('执行器启动失败，请重新构建');if(active===s)active=null})
+      p.stdin.on('error',()=>fail('已断开执行器'))
+      p.stderr.resume()
+      require('node:readline').createInterface({input:p.stdout}).on('line',line=>{
+        if(s.done)return
+        if(gpt&&/^@reasoning (none|low|medium|high)$/.test(line))notify('reasoning',line.split(' ')[1])
+        if(line.startsWith('@progress ')){
+          try{
+            const prog=JSON.parse(line.slice(10))
+            if(cfg.showProcess!==false||['confirm','paused','error'].includes(prog.stage))notify('progress',prog)
+          }catch{}
+          return
+        }
+        if(line==='@desktop-ready'){
+          clearTimeout(s.timer)
+          notify('listen',{mic:cfg.mic,gate:Number(cfg.gate)||0})
+          s.timer=setTimeout(()=>fail('麦克风没有返回音频'),12000)
+        }else if(line.startsWith('○ 会话已关闭'))fail('会话已结束')
+        else if(/^(需要确认|错误|已达到费用)/.test(line))notify('alert',line.slice(0,120))
+        else if(/^(◆|■|‖|！|✓|→|…)/.test(line)){
+          if(cfg.showProcess!==false)notify('step',line.slice(0,110))
+        }
+      })
+      p.on('close',()=>{
+        clearTimeout(s.fuse)
+        if(active===s){s.child=null;fail('执行器退出，请检查模型权限或重新登录');active=null}
+        if(closing)app.quit()
+      })
+    },onSpeech,onWsFail)
   }catch{fail('无法读取密钥，请重新配置')}
 }
 if(!app.requestSingleInstanceLock())app.quit()
 else app.whenReady().then(()=>{
   file=path.join(app.getPath('userData'),'profile.json')
-  cfg={policy:'auto,none,high,1,1',model:'deepseek-flash',pause:500,mic:'',top:true,showProcess:true}
+  cfg={policy:'auto,none,high,1,1',model:'deepseek-flash',pause:500,gate:0,mic:'',top:true,showProcess:true}
   try{Object.assign(cfg,JSON.parse(fs.readFileSync(file,'utf8')))}catch{}
   session.defaultSession.setPermissionRequestHandler((wc,perm,cb,d)=>cb(
     [orb?.webContents,panel?.webContents].includes(wc)&&perm==='media'&&!d.mediaTypes?.includes('video')))
-  orb=windowFor('orb',436,172,true)
+  orb=windowFor('orb',452,214,true)
   const area=screen.getPrimaryDisplay().workArea
-  orb.setBounds(fit(area.x+(area.width-436)/2,area.y+area.height-196,area))
+  orb.setBounds(fit(area.x+(area.width-452)/2,area.y+area.height-234,area))
   function keepVisible(){
     if(orb.isDestroyed())return
     const b=orb.getBounds()
@@ -177,7 +224,8 @@ else app.whenReady().then(()=>{
     if(e.sender!==panel?.webContents||active)return false
     if(accountBusy||!/^[-\w.:]+$/.test(v.model))return false
     if(!/^(auto|none|low|medium|high),(none|low|medium|high),(none|low|medium|high),[01],[01]$/.test(v.policy))return false
-    const next={...cfg,policy:v.policy,model:v.model,mic:String(v.mic),pause:Math.max(300,Math.min(5000,Number(v.pause)||800)),top:!!v.top,showProcess:v.showProcess!==false}
+    const next={...cfg,policy:v.policy,model:v.model,mic:String(v.mic),pause:Math.max(300,Math.min(5000,Number(v.pause)||800)),
+      gate:Math.max(0,Math.min(0.08,Number(v.gate)||0)),top:!!v.top,showProcess:v.showProcess!==false}
     for(const k of ['voice','brain']){
       if(v[k].trim())next[k]=secret(v[k].trim())
       else if(v.clear)delete next[k]
@@ -210,7 +258,7 @@ else app.whenReady().then(()=>{
     if(k==='pcm'&&active&&!active.done&&active.child&&(data.byteLength===1280||data.byteLength===3200)){
       clearTimeout(active.timer)
       active.live=true
-      active.ws.push(data)
+      if(active.wsReady)active.ws.push(data)
     }
   })
 })

@@ -73,6 +73,7 @@ desk.profile().then(async p=>{
   render()
   account('status')
   $('#pause').value=p.pause
+  $('#gate').value=String(p.gate||0)
   $('#top').checked=p.top
   $('#showProcess').checked=p.showProcess!==false
   let n=0
@@ -91,7 +92,7 @@ $('#save').onclick=async()=>{
   try{
     if(gpt&&(!signed||!list.value)){msg.textContent='请先登录并选择 ChatGPT 模型';msg.className='err';return}
     const ok=await desk.save({policy:policy(),model:gpt?list.value:'deepseek-flash',voice:$('#voice').value,brain:$('#brain').value,clear:$('#clear').checked,
-      mic:$('#mic').value,pause:$('#pause').value,top:$('#top').checked,showProcess:$('#showProcess').checked})
+      mic:$('#mic').value,pause:$('#pause').value,gate:Number($('#gate').value)||0,top:$('#top').checked,showProcess:$('#showProcess').checked})
     if(ok)desk.action('dismiss')
     else{msg.textContent='请先结束会话';msg.className='err'}
   }catch{msg.textContent='保存失败，请检查本地权限';msg.className='err'}

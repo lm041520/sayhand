@@ -37,30 +37,76 @@ pub fn as_sent(message: &mut Value) {
     }
 }
 
-/// Keep full screenshots only for the most recent history turns when sending the whole conversation.
-/// Older user messages retain all text while replacing large base64 images with a short placeholder.
+/// Strip ephemeral per-turn environment metadata (old timestamps, window lists, mark/page directories, UIA hints)
+/// from older history messages so multi-step browsing tasks do not bloat +800 tokens per scroll.
+fn strip_ephemeral_text(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut skipping_list = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with("Desktop state:")
+            || t.starts_with("It is 20") && t.contains("mouse pointer is at")
+            || t.starts_with("Silence since the last word:")
+            || t.starts_with("That was said completely,")
+        {
+            skipping_list = false;
+            continue;
+        }
+        if t.starts_with("Earlier screens you can look back at")
+            || t.starts_with("Your marks on the screen now:")
+            || t.starts_with("Texts you wrote that are gone")
+            || t.starts_with("Nearby clickable UI controls")
+        {
+            skipping_list = true;
+            continue;
+        }
+        if skipping_list {
+            if t.starts_with("- ") || t.is_empty() {
+                continue;
+            }
+            skipping_list = false;
+        }
+        out.push(line);
+    }
+    out.join("\n").trim().to_string()
+}
+
+/// Keep full screenshots only for the most recent `keep_recent` history turns and dehydrate ephemeral
+/// metadata on older user turns while preserving all user speech, tool calls, results, and notes.
 fn prune_old_images(items: &[Arc<str>], keep_recent: usize) -> Vec<Arc<str>> {
     let img_indices: Vec<usize> = items.iter().enumerate().filter(|(_, s)| s.contains("\"input_image\"")).map(|(i, _)| i).collect();
-    if img_indices.len() <= keep_recent {
+    let drop_img_until = if img_indices.len() > keep_recent { img_indices[img_indices.len() - keep_recent] } else { 0 };
+    let user_indices: Vec<usize> = items.iter().enumerate().filter(|(_, s)| s.contains("\"role\":\"user\"")).map(|(i, _)| i).collect();
+    let dehydrate_until = if user_indices.len() > 2 { user_indices[user_indices.len() - 2] } else { 0 };
+    if drop_img_until == 0 && dehydrate_until == 0 {
         return items.to_vec();
     }
-    let drop_until = img_indices[img_indices.len() - keep_recent];
     items
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            if i < drop_until && s.contains("\"input_image\"")
+            let need_img = i < drop_img_until && s.contains("\"input_image\"");
+            let need_text = i < dehydrate_until && s.contains("\"role\":\"user\"");
+            if (need_img || need_text)
                 && let Ok(mut v) = serde_json::from_str::<Value>(s)
                 && let Some(parts) = v["content"].as_array_mut()
             {
-                let mut replaced = false;
+                let mut changed = false;
                 for p in parts.iter_mut() {
-                    if p["type"] == "input_image" {
+                    if need_img && p["type"] == "input_image" {
                         *p = json!({"type": "input_text", "text": "[earlier screenshot omitted]"});
-                        replaced = true;
+                        changed = true;
+                    } else if need_text && p["type"] == "input_text"
+                        && let Some(raw) = p["text"].as_str()
+                    {
+                        let cleaned = strip_ephemeral_text(raw);
+                        if cleaned != raw {
+                            p["text"] = json!(cleaned);
+                            changed = true;
+                        }
                     }
                 }
-                if replaced {
+                if changed {
                     return Arc::<str>::from(v.to_string());
                 }
             }
@@ -455,15 +501,19 @@ pub mod tests {
     #[test]
     fn old_images_are_pruned_while_keeping_recent_and_text() {
         let mk = |n: u32| -> Arc<str> {
-            json!({"role": "user", "content": [{"type": "input_text", "text": format!("step {n}")}, {"type": "input_image", "image_url": format!("data:image/jpeg;base64,img{n}")}]}).to_string().into()
+            json!({"role": "user", "content": [
+                {"type": "input_text", "text": format!("The user says: step {n}\nDesktop state: Active window: \"Chrome\" | IME: EN.\nIt is 2026-12-27 16:00:00. Nothing on the screen has changed for 100 ms. The user's mouse pointer is at (10, 20), and they hold down nothing.\nYour marks on the screen now:\n- r1 at (1, 2)")},
+                {"type": "input_image", "image_url": format!("data:image/jpeg;base64,img{n}")}
+            ]}).to_string().into()
         };
         let reply: Arc<str> = json!({"type": "function_call", "name": "act"}).to_string().into();
         let items = vec![mk(1), reply.clone(), mk(2), mk(3), mk(4)];
         let pruned = prune_old_images(&items, 2);
         assert!(pruned[0].contains("step 1") && !pruned[0].contains("input_image") && pruned[0].contains("omitted"));
+        assert!(!pruned[0].contains("Desktop state:") && !pruned[0].contains("mouse pointer is at") && !pruned[0].contains("r1 at"));
         assert_eq!(pruned[1], reply);
-        assert!(pruned[2].contains("step 2") && !pruned[2].contains("input_image"));
-        assert!(pruned[3].contains("img3") && pruned[4].contains("img4"));
+        assert!(pruned[2].contains("step 2") && !pruned[2].contains("input_image") && !pruned[2].contains("Desktop state:"));
+        assert!(pruned[3].contains("img3") && pruned[3].contains("Desktop state:") && pruned[4].contains("img4"));
     }
 
     #[test]

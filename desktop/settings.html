@@ -163,6 +163,8 @@ button:focus-visible{outline:2px solid #7386ed}
 <select id="mic"><option value="">系统默认麦克风</option></select>
 <h3>停顿多久算说完一句话</h3><p>由豆包服务端自动断句，时间越短越容易截断长句。</p>
 <select id="pause"><option value="350">0.35 秒 · 极速</option><option value="500">0.5 秒 · 快速</option><option value="800">0.8 秒 · 推荐</option><option value="1200">1.2 秒 · 从容</option></select>
+<h3>抗旁人收音（近场门限）</h3><p>过滤低于门限的远处人声与环境杂音，不用唤醒词也能减少旁人误触发。</p>
+<select id="gate"><option value="0">关闭 · 灵敏（安静环境）</option><option value="0.014">轻度 · 过滤远处人声（推荐）</option><option value="0.028">中度 · 适合多人房间</option><option value="0.048">强 · 仅贴近麦克风收音</option></select>
 <p class="note">开始后将持续向豆包发送音频，使用小时版额度。实时字幕会随识别更新，只有最终分句会提交给执行器。</p>
 </section>
 <section hidden>
