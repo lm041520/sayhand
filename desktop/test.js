@@ -28,8 +28,8 @@ assert.equal(require('./account').parseProxyRule('DIRECT'),'')
 console.log('ASR packets, partials and replay: OK')
 const {fit}=require('./bounds')
 const left={x:-1920,y:32,width:1920,height:1048}
-assert.deepEqual(fit(-2100,0,left),{x:-1920,y:32,width:424,height:144})
-assert.deepEqual(fit(200,1200,left),{x:-424,y:936,width:424,height:144})
+assert.deepEqual(fit(-2100,0,left),{x:-1920,y:32,width:436,height:172})
+assert.deepEqual(fit(200,1200,left),{x:-436,y:908,width:436,height:172})
 const {envWithProxy,parseProxyRule}=require('./account')
 assert.equal(parseProxyRule('DIRECT; PROXY localhost:80'),'')
 async function testRouting(){

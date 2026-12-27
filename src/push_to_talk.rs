@@ -320,7 +320,12 @@ impl Agent {
             && self.cfg.provider.name == "deepseek" && needs_plan(words));
         t.spoken_to();
         if answers {
-            if phrases::is_confirm(words) {
+            let confirmed = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+                phrases::is_confirm_intent(words)
+            } else {
+                phrases::is_confirm(words)
+            };
+            if confirmed {
                 return self.answer(true, CONFIRMED);
             }
             if phrases::is_refusal(words) && words.chars().filter(|c| c.is_alphanumeric()).count() <= REFUSAL {

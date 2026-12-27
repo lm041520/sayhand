@@ -346,7 +346,7 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
         config::Api::DeepSeek => conversation::Line::telling_all(&responses, auth.clone(), log.clone(), http.clone()),
     });
     let elevated = input::we_are_elevated() && sim.is_none();
-    let case = prompts::Case { screens, small: cfg.provider.small_height > 0, parts: cfg.provider.api == config::Api::DeepSeek, ask_first: cfg.session.ask_first, elevated, whole };
+    let case = prompts::Case { screens, small: cfg.provider.small_height > 0, parts: cfg.provider.api == config::Api::DeepSeek, ask_first: cfg.session.ask_first, elevated, whole: whole && !desktop };
     let vision = Arc::new(vision::Vision { http, auth, provider: cfg.provider.clone(), quality: cfg.screen.jpeg_quality, prompts: Arc::new(prompts), case, line });
     let generation = Arc::new(AtomicU64::new(1));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -463,6 +463,12 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
             for line in std::io::stdin().lock().lines().map_while(|r| r.ok()) {
                 if line == r#"{"prepare":true}"# {
                     if pipe.send(Ev::Prepare).is_err() { break; }
+                } else if line.starts_with(r#"{"partial":"#) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
+                        && let Some(t) = v["partial"].as_str()
+                    {
+                        if pipe.send(Ev::DesktopPartial(t.to_string())).is_err() { break; }
+                    }
                 } else if let Ok(t) = serde_json::from_str::<String>(&line) {
                     if pipe.send(Ev::Desktop(t)).is_err() { break; }
                 }

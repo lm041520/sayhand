@@ -13,6 +13,33 @@ pub fn is_confirm(utterance: &str) -> bool {
     })
 }
 
+/// Natural spoken approval for desktop confirmation prompts (e.g. "可以", "可以做", "没问题", "同意").
+pub fn is_confirm_intent(utterance: &str) -> bool {
+    if is_confirm(utterance) {
+        return true;
+    }
+    if is_refusal(utterance) {
+        return false;
+    }
+    let c = clean(utterance).to_lowercase();
+    if c.is_empty() || c.chars().count() > 10 {
+        return false;
+    }
+    if ["吗", "呢", "不", "别", "先", "等", "一下", "什么", "哪里", "为什么", "怎么"].iter().any(|w| c.contains(w)) {
+        return false;
+    }
+    let core = c
+        .trim_start_matches(['嗯', '好', '对', '行', '哦', '啊', '那', '就', '我', '是', '的', '都'])
+        .trim_end_matches(['吧', '啊', '呀', '哦', '了', '的', '呢']);
+    matches!(
+        c.as_str(),
+        "好" | "好的" | "好啊" | "好吧" | "行" | "行啊" | "行吧" | "对" | "嗯" | "嗯嗯" | "ok" | "yes" | "yep" | "sure" | "go"
+    ) || matches!(
+        core,
+        "确认" | "确定" | "可以" | "可以做" | "可以执行" | "没问题" | "同意" | "允许" | "通过" | "准了" | "执行" | "开始" | "做" | "发" | "发送" | "删" | "删除" | "提交" | "继续" | "ok" | "yes"
+    )
+}
+
 pub fn is_refusal(utterance: &str) -> bool {
     let c = clean(utterance);
     ["不确认", "别", "不要", "不用", "取消", "算了", "不行", "先不", "不发", "不删", "停"].iter().any(|p| c.contains(p))
@@ -58,6 +85,12 @@ mod tests {
             assert!(!is_confirm(s), "{s}");
         }
         assert!(is_refusal("不确认") && is_refusal("算了吧") && !is_refusal("确认"));
+        for s in ["确认", "可以", "可以做", "好的，可以", "没问题", "行吧", "同意", "发吧", "确定", "OK"] {
+            assert!(is_confirm_intent(s), "should confirm: {s}");
+        }
+        for s in ["不可以", "不行", "先别发", "等一下", "可以吗", "确认一下再说", "算了", "不要"] {
+            assert!(!is_confirm_intent(s), "should not confirm: {s}");
+        }
     }
 
     #[test]

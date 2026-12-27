@@ -82,8 +82,12 @@ function caption(t,cls=''){
   clearTimeout(timer)
   const el=$('#caption')
   el.className=cls
-  el.textContent=t||''
-  if(t)timer=setTimeout(()=>{el.textContent='';el.className=''},5500)
+  if(t){
+    const span=document.createElement('span')
+    span.textContent=t
+    el.replaceChildren(span)
+    timer=setTimeout(()=>{el.replaceChildren();el.className=''},cls==='alert'?8000:5000)
+  }else el.replaceChildren()
 }
 function release(){seq++;listening=false;$('main').classList.remove('listening');stream?.getTracks().forEach(t=>t.stop());ac?.close();ac=null;stream=null}
 async function listen(mic){
@@ -108,19 +112,19 @@ async function listen(mic){
       listening=true
       $('main').classList.add('listening')
       $('#dot').className='on'
-      $('span').textContent='正在监听'
+      $('#label span').textContent='正在监听'
       caption('已启用真实控制 · 连按两次 Esc 停止任务')
     }
   }catch{if(seq===id)desk.action('failed')}
 }
 const formatModel=m=>m==='deepseek-flash'?'DeepSeek Flash':m
 function modelName(){
-  desk.profile().then(p=>{$('small').textContent=formatModel(p.model)})
+  desk.profile().then(p=>{$('#label small').textContent=formatModel(p.model)})
 }
 desk.on((k,t)=>{
   if(k==='hint'&&!live)modelName()
   if(k==='reasoning'){
-    if(live)$('small').textContent='实控 · '+t
+    if(live)$('#label small').textContent='实控 · '+t
     return
   }
   if(k==='listen')return listen(t)
@@ -130,12 +134,13 @@ desk.on((k,t)=>{
     $('#run').classList.toggle('live',live)
     $('#run').textContent=live?'结束':'开始'
     $('#dot').className=live?'wait':''
-    $('span').textContent=live?'连接中':'Sayhand'
-    if(live)$('small').textContent='实际控制'
+    $('#label span').textContent=live?'连接中':'Sayhand'
+    if(live)$('#label small').textContent='实际控制'
   }
-  caption(t,k==='partial'?'partial':k==='final'?'final':'')
+  const cls=k==='partial'?'partial':k==='final'?'final':k==='alert'?'alert':k==='step'?(t?.startsWith('✓')?'step done':'step'):''
+  caption(t,cls)
 })
 desk.profile().then(p=>{
-  $('small').textContent=formatModel(p.model)
+  $('#label small').textContent=formatModel(p.model)
   if(!p.voice||(p.model==='deepseek-flash'&&!p.brain))caption('首次使用 · 点击齿轮配置密钥')
 })

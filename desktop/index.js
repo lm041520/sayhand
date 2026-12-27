@@ -22,7 +22,7 @@ const reveal=s=>s?safeStorage.decryptString(Buffer.from(s,'base64')):''
 const secret=s=>safeStorage.encryptString(s).toString('base64')
 function settings(){
   return {policy:cfg.policy,model:cfg.model,pause:cfg.pause,mic:cfg.mic,voice:!!(cfg.voice||process.env.DOUBAO_API_KEY),
-    brain:!!(cfg.brain||process.env.DEEPSEEK_API_KEY),top:cfg.top}
+    brain:!!(cfg.brain||process.env.DEEPSEEK_API_KEY),top:cfg.top,showProcess:cfg.showProcess!==false}
 }
 function windowFor(page,width,height,isOrb=false){
   const win=new BrowserWindow({width,height,frame:false,transparent:true,show:false,resizable:false,
@@ -94,7 +94,10 @@ function launch(){
           notify('listen',cfg.mic)
           s.timer=setTimeout(()=>fail('麦克风没有返回音频'),12000)
         }else if(line.startsWith('○ 会话已关闭'))fail('会话已结束')
-        else if(/^(需要确认|◆|■|‖|！|✓|→|错误|已达到费用)/.test(line))notify('hint',line.slice(0,100))
+        else if(/^(需要确认|错误|已达到费用)/.test(line))notify('alert',line.slice(0,120))
+        else if(/^(◆|■|‖|！|✓|→|…)/.test(line)){
+          if(cfg.showProcess!==false)notify('step',line.slice(0,110))
+        }
       })
       p.on('close',()=>{
         clearTimeout(s.fuse)
@@ -105,20 +108,25 @@ function launch(){
       if(s.done||!s.live||!s.child)return
       const flush=()=>{
         clearTimeout(s.mergeTimer);s.mergeTimer=null
-        const full=(s.pending||'').trim();s.pending='';s.pendingSince=0
+        const full=(s.pending||'').trim();s.pending='';s.pendingSince=0;s.lastPartial=''
         if(full&&!s.done&&s.child){
-          notify('final',full)
+          if(cfg.showProcess!==false)notify('final',full)
           s.child.stdin.write(JSON.stringify(full)+'\n')
         }
       }
       if(!final){
-        notify('partial',s.pending?s.pending+' '+text:text)
+        const cur=(s.pending?s.pending+'，'+text:text).trim()
+        if(cfg.showProcess!==false)notify('partial',cur)
         if(s.mergeTimer){
           clearTimeout(s.mergeTimer)
           if(Date.now()-s.pendingSince<2800)s.mergeTimer=setTimeout(flush,650)
           else flush()
         }
-        if(Date.now()-(s.prepared||0)>=500){
+        const urgent=/^(停|停止|停下|停下来|别动|住手|取消)$/.test(cur.replace(/[，。！？、\s]/g,''))
+        if(cur&&cur!==s.lastPartial&&(urgent||cur.length>=4&&Date.now()-(s.partialAt||0)>=600)){
+          s.lastPartial=cur;s.partialAt=Date.now()
+          s.child.stdin.write(JSON.stringify({partial:cur})+'\n')
+        }else if(Date.now()-(s.prepared||0)>=500){
           s.prepared=Date.now()
           s.child.stdin.write('{"prepare":true}\n')
         }
@@ -128,7 +136,7 @@ function launch(){
       if(!s.pendingSince)s.pendingSince=Date.now()
       const clean=text.trim()
       if(clean.length<=42&&TRAILING_CONNECTOR.test(clean)&&Date.now()-s.pendingSince<2400){
-        notify('partial',s.pending+' …')
+        if(cfg.showProcess!==false)notify('partial',s.pending+' …')
         clearTimeout(s.mergeTimer)
         s.mergeTimer=setTimeout(flush,420)
       }else flush()
@@ -138,13 +146,13 @@ function launch(){
 if(!app.requestSingleInstanceLock())app.quit()
 else app.whenReady().then(()=>{
   file=path.join(app.getPath('userData'),'profile.json')
-  cfg={policy:'auto,none,high,1,1',model:'deepseek-flash',pause:500,mic:'',top:true}
+  cfg={policy:'auto,none,high,1,1',model:'deepseek-flash',pause:500,mic:'',top:true,showProcess:true}
   try{Object.assign(cfg,JSON.parse(fs.readFileSync(file,'utf8')))}catch{}
   session.defaultSession.setPermissionRequestHandler((wc,perm,cb,d)=>cb(
     [orb?.webContents,panel?.webContents].includes(wc)&&perm==='media'&&!d.mediaTypes?.includes('video')))
-  orb=windowFor('orb',424,144,true)
+  orb=windowFor('orb',436,172,true)
   const area=screen.getPrimaryDisplay().workArea
-  orb.setBounds(fit(area.x+(area.width-424)/2,area.y+area.height-185,area))
+  orb.setBounds(fit(area.x+(area.width-436)/2,area.y+area.height-196,area))
   function keepVisible(){
     if(orb.isDestroyed())return
     const b=orb.getBounds()
@@ -169,7 +177,7 @@ else app.whenReady().then(()=>{
     if(e.sender!==panel?.webContents||active)return false
     if(accountBusy||!/^[-\w.:]+$/.test(v.model))return false
     if(!/^(auto|none|low|medium|high),(none|low|medium|high),(none|low|medium|high),[01],[01]$/.test(v.policy))return false
-    const next={...cfg,policy:v.policy,model:v.model,mic:String(v.mic),pause:Math.max(300,Math.min(5000,Number(v.pause)||800)),top:!!v.top}
+    const next={...cfg,policy:v.policy,model:v.model,mic:String(v.mic),pause:Math.max(300,Math.min(5000,Number(v.pause)||800)),top:!!v.top,showProcess:v.showProcess!==false}
     for(const k of ['voice','brain']){
       if(v[k].trim())next[k]=secret(v[k].trim())
       else if(v.clear)delete next[k]

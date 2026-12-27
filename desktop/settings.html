@@ -167,9 +167,13 @@ button:focus-visible{outline:2px solid #7386ed}
 </section>
 <section hidden>
 <h3>悬浮球</h3><p>单击光球收起控制栏，拖动控制栏或光球移动位置。</p>
+<div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 4px">
 <label><input type="checkbox" id="top"> 始终显示在其他窗口上方</label>
+<label><input type="checkbox" id="showProcess"> 悬浮窗显示实时字幕与操作过程</label>
+</div>
+<p style="margin-top:4px">关闭「显示实时字幕与操作过程」后，悬浮球上方不再滚动显示识别文字和每步操作，仅在出错或需要确认时提醒。</p>
 <h3 style="margin-top:22px">真实控制</h3><p>点开始后，语音指令和任务截图将发送给所选模型服务商。周围人声也可能被当作指令。</p>
-<p>连按两次 <kbd>Esc</kbd> 停止任务，点结束关闭监听。<br>发送、付款等确认提示出现后，按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> 确认，双击 <kbd>Esc</kbd> 取消。</p>
+<p>连按两次 <kbd>Esc</kbd> 或说“停止”立即停下，点结束关闭监听。<br>发送、付款等确认弹窗出现后，直接说“确认 / 可以”即可通过（或按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>），说“不要 / 取消”或双击 <kbd>Esc</kbd> 取消。</p>
 <p class="note">操作期间请留意屏幕。点击、滚轮或键盘输入可能使任务暂停，移动鼠标不会暂停。</p>
 </section>
 <footer><span></span><button id="cancel">取消</button><button id="save">保存设置</button></footer></article></main><script src="settings.js"></script></html>

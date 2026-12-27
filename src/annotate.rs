@@ -19,7 +19,7 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 
 /// The same violet as the second pointer.
 pub const INK: Rgb = Rgb(124, 92, 255);
-pub const PLATE: Rgb = Rgb(248, 250, 255);
+pub const PLATE: Rgb = Rgb(252, 253, 255);
 const WHITE: Rgb = Rgb(255, 255, 255);
 const BLACK: Rgb = Rgb(20, 20, 24);
 

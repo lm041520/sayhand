@@ -157,10 +157,12 @@ const RIPPLE: Duration = Duration::from_millis(260);
 /// So long it takes to the edge of the screen.
 const LEAVING: Duration = Duration::from_millis(380);
 
-/// The arrow in a square of 1 by 1, its tip at 0, 0.
-const ARROW: [(f32, f32); 4] = [(0.0, 0.0), (0.94, 0.4), (0.53, 0.53), (0.4, 0.94)];
-/// One quiet color, dark with a light edge: the user's own pointer is the other way round.
-const FILL: [f32; 3] = [58.0, 48.0, 44.0]; // as B G R
+/// Sleek modern pointer arrow in a 1x1 box, tip at (0, 0).
+const ARROW: [(f32, f32); 4] = [(0.0, 0.0), (0.86, 0.44), (0.48, 0.52), (0.36, 0.94)];
+/// Top-to-bottom blue-violet gradient matching the floating orb (stored as B, G, R).
+const FILL_TOP: [f32; 3] = [252.0, 134.0, 74.0];
+const FILL_BOT: [f32; 3] = [242.0, 86.0, 118.0];
+const RING_COL: [f32; 3] = [250.0, 138.0, 92.0];
 
 /// Free space around the arrow for the ring of a click, as a part of its size.
 const AROUND: f32 = 0.7;
@@ -189,9 +191,9 @@ fn sides(size: f32) -> (usize, f32) {
 /// Premultiplied BGRA picture of an arrow so many pixels high. `ripple` runs from 0 to 1 after a click.
 fn draw(size: f32, ripple: Option<f32>) -> Vec<u8> {
     let (side, tip) = sides(size);
-    let grow = size * if ripple.is_some_and(|r| r < 0.5) { 0.88 } else { 1.0 };
+    let grow = size * if ripple.is_some_and(|r| r < 0.45) { 0.90 } else { 1.0 };
     let arrow = ARROW.map(|(x, y)| (x * grow, y * grow));
-    let line = (size / 16.0).max(1.0);
+    let line = (size / 14.0).max(1.2);
     let mut out = vec![0; side * side * 4];
     for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let p = ((i % side) as f32 + 0.5 - tip, (i / side) as f32 + 0.5 - tip);
@@ -199,12 +201,23 @@ fn draw(size: f32, ripple: Option<f32>) -> Vec<u8> {
         let cover = |d: f32| (0.5 - d).clamp(0.0, 1.0);
         let d = distance(p, &arrow);
         let (fill, edge) = (cover(d), cover(d - line));
-        let ring = ripple.map_or(0.0, |r| cover((p.0.hypot(p.1) - size * (0.15 + 0.5 * r)).abs() - line * 0.6) * (1.0 - r) * 0.7);
-        for (c, v) in FILL.iter().enumerate() {
-            let arrow = 255.0 * (edge - edge * fill) + v * fill;
-            px[c] = (arrow + v * ring * (1.0 - edge)).round() as u8;
+        // Soft drop shadow offset slightly down-right for depth on both light and dark screens.
+        let sd = distance((p.0 - line * 0.65, p.1 - line * 1.15), &arrow) - line;
+        let shadow = ((line * 2.2 - sd) / (line * 2.6)).clamp(0.0, 1.0).powi(2) * 0.26 * (1.0 - edge);
+        let ring = ripple.map_or(0.0, |r| {
+            let radius = size * (0.14 + 0.52 * r);
+            cover((p.0.hypot(p.1) - radius).abs() - line * 0.65) * (1.0 - r).powf(1.3) * 0.85
+        }) * (1.0 - edge);
+        let grad = ((p.0 + p.1) / (grow * 1.35)).clamp(0.0, 1.0);
+        let alpha = (edge + shadow + ring * (1.0 - shadow)).clamp(0.0, 1.0);
+        for c in 0..3 {
+            let body = FILL_TOP[c] * (1.0 - grad) + FILL_BOT[c] * grad;
+            let arrow_c = 255.0 * (edge - edge * fill) + body * fill;
+            let sh_c = [42.0, 26.0, 18.0][c] * shadow;
+            let rg_c = RING_COL[c] * ring * (1.0 - shadow);
+            px[c] = (arrow_c + sh_c + rg_c).clamp(0.0, 255.0 * alpha).round() as u8;
         }
-        px[3] = (255.0 * (edge + ring * (1.0 - edge))).round() as u8;
+        px[3] = (255.0 * alpha).round() as u8;
     }
     out
 }
@@ -315,6 +328,10 @@ struct Leaving(Instant, (i32, i32), (i32, i32));
 
 impl Leaving {
     fn new(at: (i32, i32), size: f32) -> Self {
+        if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            // Fade out smoothly in place in desktop mode instead of flying off to a screen edge.
+            return Self(Instant::now(), at, at);
+        }
         let (e, d) = nearest_edge(at, display(at));
         let d = d + size.ceil() as i32 + 4;
         Self(Instant::now(), at, (at.0 + e.0 * d, at.1 + e.1 * d))
@@ -478,7 +495,7 @@ mod tests {
         let ((side, tip), p) = (sides(size), draw(size, None));
         let at = |x: f32, y: f32| p.as_chunks::<4>().0[(tip + y) as usize * side + (tip + x) as usize];
         let c = at(12.0, 12.0);
-        assert!(c[3] == 255 && c[..3].iter().max().unwrap() - c[..3].iter().min().unwrap() < 20, "solid, and without a loud color: {c:?}");
+        assert!(c[3] == 255 && c[0] > 200, "solid blue-violet gradient fill: {c:?}");
         assert!(at(-1.0, 3.0)[..3].iter().all(|&v| v > 100), "light edge");
         assert_eq!(at(-12.0, -12.0), [0; 4], "clear around it");
         assert!(sides(20.0).0 < 56, "small");

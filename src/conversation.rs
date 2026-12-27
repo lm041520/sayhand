@@ -37,6 +37,38 @@ pub fn as_sent(message: &mut Value) {
     }
 }
 
+/// Keep full screenshots only for the most recent history turns when sending the whole conversation.
+/// Older user messages retain all text while replacing large base64 images with a short placeholder.
+fn prune_old_images(items: &[Arc<str>], keep_recent: usize) -> Vec<Arc<str>> {
+    let img_indices: Vec<usize> = items.iter().enumerate().filter(|(_, s)| s.contains("\"input_image\"")).map(|(i, _)| i).collect();
+    if img_indices.len() <= keep_recent {
+        return items.to_vec();
+    }
+    let drop_until = img_indices[img_indices.len() - keep_recent];
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if i < drop_until && s.contains("\"input_image\"")
+                && let Ok(mut v) = serde_json::from_str::<Value>(s)
+                && let Some(parts) = v["content"].as_array_mut()
+            {
+                let mut replaced = false;
+                for p in parts.iter_mut() {
+                    if p["type"] == "input_image" {
+                        *p = json!({"type": "input_text", "text": "[earlier screenshot omitted]"});
+                        replaced = true;
+                    }
+                }
+                if replaced {
+                    return Arc::<str>::from(v.to_string());
+                }
+            }
+            s.clone()
+        })
+        .collect()
+}
+
 /// The message as it is told again later.
 fn as_kept(message: &mut Value) {
     if let Some(parts) = message["content"].as_array_mut() {
@@ -97,6 +129,20 @@ impl Line {
     // OpenAI rejects stream_id. Never let two untagged answers share one socket.
     pub(crate) fn single(&self) -> bool {
         self.url.starts_with("wss://api.openai.com/")
+    }
+
+    /// True when this line runs over per-request HTTP (e.g. DeepSeek) rather than a persistent WebSocket.
+    pub(crate) fn is_http(&self) -> bool {
+        self.http.is_some()
+    }
+
+    /// Connection number if the line is alive, even when a single-lane WebSocket is temporarily busy.
+    pub(crate) fn active_number(&self) -> Option<u64> {
+        let s = self.state.lock().unwrap();
+        if self.http.is_some() {
+            return Some(s.number);
+        }
+        s.out.as_ref().map(|_| s.number)
     }
 
     /// The number of the connection, if there is one that can be used now.
@@ -260,8 +306,13 @@ impl Line {
             Arc::<str>::from(i.to_string())
         });
         // the pictures are put into the request as they are, not read and written again each time
+        let sent_history = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            prune_old_images(&said, 1)
+        } else {
+            said.clone()
+        };
         let rest = body.to_string();
-        let whole = said.iter().cloned().chain(written(as_sent)).collect::<Vec<_>>().join(",");
+        let whole = sent_history.iter().cloned().chain(written(as_sent)).collect::<Vec<_>>().join(",");
         let whole = format!("{{\"input\":[{whole}],{}", &rest[1..]);
         said.extend(written(as_kept));
         let (http, me) = (http.clone(), self.clone());
@@ -289,8 +340,14 @@ impl Line {
                 }
                 anyhow::Ok(())
             };
-            if let Err(e) = went.await {
-                let _ = tx.send(json!({"type": "error", "message": me.auth.redact(&format!("{e:#}"))}));
+            tokio::select! {
+                biased;
+                _ = tx.closed() => return,
+                res = went => {
+                    if let Err(e) = res {
+                        let _ = tx.send(json!({"type": "error", "message": me.auth.redact(&format!("{e:#}"))}));
+                    }
+                }
             }
         });
         Ok(Answer { lane, events })
@@ -393,6 +450,20 @@ pub mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("no connection");
+    }
+
+    #[test]
+    fn old_images_are_pruned_while_keeping_recent_and_text() {
+        let mk = |n: u32| -> Arc<str> {
+            json!({"role": "user", "content": [{"type": "input_text", "text": format!("step {n}")}, {"type": "input_image", "image_url": format!("data:image/jpeg;base64,img{n}")}]}).to_string().into()
+        };
+        let reply: Arc<str> = json!({"type": "function_call", "name": "act"}).to_string().into();
+        let items = vec![mk(1), reply.clone(), mk(2), mk(3), mk(4)];
+        let pruned = prune_old_images(&items, 2);
+        assert!(pruned[0].contains("step 1") && !pruned[0].contains("input_image") && pruned[0].contains("omitted"));
+        assert_eq!(pruned[1], reply);
+        assert!(pruned[2].contains("step 2") && !pruned[2].contains("input_image"));
+        assert!(pruned[3].contains("img3") && pruned[4].contains("img4"));
     }
 
     #[test]

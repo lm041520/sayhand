@@ -123,7 +123,9 @@ const STOPPED: &str = "The user stopped this before it was finished.";
 
 pub enum Ev {
     Prepare,
+    DesktopPartial(String),
     Desktop(String),
+    ConfirmJudged { step: usize, words: String, intent: crate::vision::ConfirmIntent },
     Listen(u64, ListenEv),
     Model(u64, (u32, u32), ModelEv),
     Executed(Outcome),
@@ -240,6 +242,11 @@ struct Task {
     answers: u32,
     /// The user has been told what it took.
     told: bool,
+    /// Byte offset in `heard` where an in-flight desktop streaming partial started, so refinements replace cleanly.
+    preview_from: Option<usize>,
+    preview_acted: bool,
+    last_quick_len: usize,
+    last_quick_at: Instant,
 }
 
 impl Task {
@@ -279,6 +286,10 @@ impl Task {
             begun: None,
             answers: 0,
             told: false,
+            preview_from: None,
+            preview_acted: false,
+            last_quick_len: 0,
+            last_quick_at: now - Duration::from_secs(10),
         }
     }
 
@@ -347,6 +358,21 @@ impl Task {
             s += "Current plan and notes (keep following this until every part of the user's request is done):";
             for a in anchors {
                 s += &format!("\n- {a}");
+            }
+            s.push('\n');
+        }
+        let pitfalls: Vec<String> = self
+            .steps
+            .iter()
+            .rev()
+            .filter(|st| !st.aside() && (st.result.starts_with("failed") || st.unmoved))
+            .take(4)
+            .map(|st| format!("{} -> {}", st.text, st.result))
+            .collect();
+        if !pitfalls.is_empty() {
+            s += "Already tried without effect (avoid repeating, try a different approach):";
+            for p in pitfalls.into_iter().rev() {
+                s += &format!("\n- {p}");
             }
             s.push('\n');
         }
@@ -464,8 +490,10 @@ struct Flight {
     t0: Instant,
     why: &'static str,
     basis: Basis,
-    /// None for a question over the line: its answer is read to the end in any case, so that its cost is known.
+    /// Handle to cancel the spawned request task when dropped (used for stateless HTTP and dropped non-won DeepSeek HTTP requests).
     abort: Option<AbortHandle>,
+    /// Sent over the long conversation line (WebSocket or DeepSeek telling_all).
+    lined: bool,
     known: Known,
     /// Something came of it, so that it is part of the conversation.
     won: bool,
@@ -487,6 +515,8 @@ struct Flight {
     misread: bool,
     /// So many milliseconds until it began to do something.
     first: Option<u64>,
+    /// Last elapsed-seconds milestone announced as "思考中" on desktop orb.
+    thinking_shown: u64,
 }
 
 impl Drop for Flight {
@@ -597,6 +627,7 @@ struct Confirm {
     step: usize,
     since: Instant,
     heard: usize,
+    what: String,
 }
 
 struct Session {
@@ -941,10 +972,138 @@ impl Agent {
                     tokio::task::spawn_blocking(move || { let _ = cache.get(&f, quality, size); });
                 }
             }
+            Ev::DesktopPartial(t) => {
+                if self.session.is_none() || Instant::now() < self.deaf_until {
+                    return;
+                }
+                let text = t.trim();
+                if text.is_empty() {
+                    return;
+                }
+                // Warm the local frame cache while the user is still speaking.
+                if self.session.as_ref().is_some_and(|s| s.up) && self.confirm.is_none()
+                    && self.flights.is_empty() && !self.halted && self.paused.is_none()
+                    && let Some(line) = self.line()
+                    && let Some(f) = self.picture()
+                {
+                    let cache = line.pictures.clone();
+                    let size = self.vision.size(&f, self.vision.case.small && line.number().is_some() && !self.sharp);
+                    let quality = self.vision.quality;
+                    tokio::task::spawn_blocking(move || { let _ = cache.get(&f, quality, size); });
+                }
+                // Immediate emergency stop works even mid-sentence; confirmation intent uses the model on final utterance.
+                if phrases::is_stop(text) {
+                    if self.confirm.is_some() {
+                        self.answer(false, "the user refused");
+                        self.task.finished = Some(Instant::now());
+                    } else {
+                        say!("■ 已停止");
+                        self.stop_task(SAID_STOP);
+                    }
+                    return;
+                }
+                if self.confirm.is_some() || self.paused.is_some() {
+                    return;
+                }
+                let chars = text.chars().count();
+                if chars < 4 {
+                    return;
+                }
+                let now = Instant::now();
+                let from = *self.task.preview_from.get_or_insert(self.task.heard.len());
+                self.task.heard.truncate(from);
+                if !self.task.heard.is_empty() {
+                    self.task.heard.push('\n');
+                }
+                self.task.heard += text;
+                (self.task.last_heard, self.task.touched, self.task.finished) = (now, now, None);
+                (self.task.engaged, self.task.addressed) = (true, 1.0);
+                self.task.spoken_to();
+                // If the user clearly changes course mid-sentence, interrupt the in-flight prep action immediately.
+                if phrases::turned_around(&self.task.heard, text.len()) && (self.acting.is_some() || !self.flights.is_empty()) {
+                    self.log.ev("turned_around", json!({}));
+                    self.interrupt();
+                    self.halted = true;
+                    self.unname();
+                    self.task.preview_acted = false;
+                }
+                // Throttled quick check: fire once on >=4 chars, then only when >=4 more chars arrived and >=1.2s elapsed.
+                if self.task.last_quick_len == 0
+                    || (chars >= self.task.last_quick_len + 4 && now.saturating_duration_since(self.task.last_quick_at) >= Duration::from_millis(1200))
+                {
+                    self.task.last_quick_len = chars;
+                    self.task.last_quick_at = now;
+                    self.ask_quick();
+                }
+                // Safe single-shot early-act: at most ONE reversible prep vision ask per utterance, never interrupting active prep.
+                // Skip on single-lane OpenAI WS so preview never occupies the sole lane and forces final speech onto stateless HTTP.
+                let single_ws = self.vision.line.as_ref().is_some_and(|l| l.single());
+                if !single_ws
+                    && !self.task.preview_acted
+                    && self.acting.is_none()
+                    && self.flights.values().all(|f| f.quick)
+                    && chars >= 6
+                {
+                    self.task.preview_acted = true;
+                    self.ask("preview");
+                }
+            }
             Ev::Desktop(t) => {
-                // Never turn ambient speech into approval or reopen a closed session.
-                if self.session.is_some() && self.confirm.is_none() && Instant::now() >= self.deaf_until {
-                    self.on_typed(crate::console_input::Typed::Line(t));
+                if self.session.is_none() || Instant::now() < self.deaf_until {
+                    return;
+                }
+                if let Some(from) = self.task.preview_from.take() {
+                    self.task.heard.truncate(from);
+                }
+                self.task.preview_acted = false;
+                self.task.last_quick_len = 0;
+                // Model-based 3-way confirmation intent recognition (APPROVE / REJECT / MODIFY).
+                if let Some(c) = self.confirm.as_ref() {
+                    let words = t.trim().to_string();
+                    if words.is_empty() {
+                        return;
+                    }
+                    self.log.ev("said", json!({"text": self.log.private(&words)}));
+                    if phrases::is_stop(&words) {
+                        self.answer(false, "the user refused");
+                        self.task.finished = Some(Instant::now());
+                        return;
+                    }
+                    let (vision, tx, step, what) = (self.vision.clone(), self.tx.clone(), c.step, c.what.clone());
+                    tokio::spawn(async move {
+                        let intent = match vision.judge_confirm(&what, &words).await {
+                            Ok(i) => i,
+                            Err(_) => {
+                                if phrases::is_confirm_intent(&words) {
+                                    crate::vision::ConfirmIntent::Approve
+                                } else if phrases::is_refusal(&words) {
+                                    crate::vision::ConfirmIntent::Reject
+                                } else {
+                                    crate::vision::ConfirmIntent::Modify
+                                }
+                            }
+                        };
+                        let _ = tx.send(Ev::ConfirmJudged { step, words, intent });
+                    });
+                    return;
+                }
+                self.on_typed(crate::console_input::Typed::Line(t));
+            }
+            Ev::ConfirmJudged { step, words, intent } => {
+                if !self.confirm.as_ref().is_some_and(|c| c.step == step) {
+                    return;
+                }
+                self.log.ev("confirm_intent", json!({"intent": format!("{intent:?}")}));
+                match intent {
+                    crate::vision::ConfirmIntent::Approve => self.answer(true, CONFIRMED),
+                    crate::vision::ConfirmIntent::Reject => {
+                        self.answer(false, "the user refused");
+                        self.task.finished = Some(Instant::now());
+                    }
+                    crate::vision::ConfirmIntent::Modify => {
+                        self.answer(false, "the user did not confirm and said something else");
+                        self.on_typed(crate::console_input::Typed::Line(words));
+                    }
                 }
             }
         }
@@ -1396,7 +1555,7 @@ impl Agent {
             return;
         }
         // to go on from an answer it has to be there completely
-        if follows(why) && self.held.is_none() && self.flights.values().any(|f| f.won && f.abort.is_none()) {
+        if follows(why) && self.held.is_none() && self.flights.values().any(|f| f.won && f.lined) {
             self.held = Some((Instant::now(), why));
             return;
         }
@@ -1413,10 +1572,12 @@ impl Agent {
             l.open();
             l.number()
         });
+        let line_alive = self.line().and_then(|l| l.active_number());
         // Protect active zoom (look_closer) so the model doesn't lose context right before clicking the enlarged target.
         let zooming = self.closer.is_some() || self.sharp;
         let limit = if zooming { self.cfg.provider.keep_tokens.saturating_add(6000) } else { self.cfg.provider.keep_tokens };
-        if self.head.as_ref().is_some_and(|h| Some(h.at.conn) != conn || h.tokens > limit) {
+        // Do not wipe `head` merely because a single-lane WebSocket is temporarily busy (fallback HTTP keeps `head` intact).
+        if self.head.as_ref().is_some_and(|h| line_alive != Some(h.at.conn) || h.tokens > limit) {
             self.begin_anew("too long, or the connection is a new one");
         }
         let several = self.view.displays().len() > 1;
@@ -1467,10 +1628,11 @@ impl Agent {
         let id = self.next_id();
         let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
         let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), sharp: !small || self.cfg.provider.small_height == FULL, page: self.pages.newest(), back: !back.is_empty(), think, effort };
+        let from_head = conn.and_then(|c| self.head.as_ref().filter(|h| h.at.conn == c));
         self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "screen": frame.display + 1, "think": think, "effort": effort, "route": route.map(|r| r.1),
-            "line": conn, "from": self.head.as_ref().map(|h| h.flight), "tokens": self.head.as_ref().map(|h| h.tokens)}));
+            "line": conn, "from": from_head.map(|h| h.flight), "tokens": from_head.map(|h| h.tokens)}));
         let layout = displays::layout(&self.view.displays(), frame.display);
-        let mut text = match &self.head {
+        let mut text = match from_head {
             Some(h) => {
                 let moved = h.known.frame.display != frame.display && !layout.is_empty();
                 self.news(h) + &if moved { format!("\n{layout}") } else { String::new() } + &self.pages.list(&frame, h.known.page)
@@ -1482,10 +1644,10 @@ impl Agent {
         text += &self.state(&frame, size);
         let link = conn.map(|conn| Link {
             conn,
-            from: self.head.as_ref().map(|h| h.at.clone()),
-            results: self.head.as_ref().map_or(vec![], |h| self.results(h)),
-            previous: self.head.as_ref().and_then(|h| h.known.effort),
-            thinking: self.head.as_ref().is_some_and(|h| h.known.think),
+            from: from_head.map(|h| h.at.clone()),
+            results: from_head.map_or(vec![], |h| self.results(h)),
+            previous: from_head.and_then(|h| h.known.effort),
+            thinking: from_head.is_some_and(|h| h.known.think),
         });
         self.launch(id, why, Ask { frame: Some(frame), back, text, marks: (false, false), views, think, effort, size, link }, hold, basis, known);
     }
@@ -1545,6 +1707,9 @@ impl Agent {
         }
         if warn_zoom {
             text += "\n已经看过局部放大图了，不要继续重复调用 look_closer 放大同一区域；请直接按最新整屏截图坐标点击，或改用键盘快捷键推进。";
+        }
+        if why == "preview" {
+            text += "\n用户这句话还没说完。只做可逆的铺垫动作（打开软件、切窗口、点选目标会话或标签页、把光标点进搜索框或输入框），不要提前输入大段正文，也不要执行发送、删除、保存或付款。";
         }
         text
     }
@@ -1685,10 +1850,12 @@ impl Agent {
 
     /// Give up these questions. The answers that something came of may still have their end to come.
     fn drop_flights(&mut self, which: impl Fn(&Flight) -> bool) {
-        for (id, f) in std::mem::take(&mut self.flights) {
+        for (id, mut f) in std::mem::take(&mut self.flights) {
             if !which(&f) {
                 self.flights.insert(id, f);
-            } else if f.won && f.abort.is_none() {
+            } else if f.won && f.lined {
+                // Keep the won request running to completion so its response_id and cost are adopted.
+                f.abort = None;
                 self.tails.insert(id, f.known.clone());
             }
         }
@@ -1840,10 +2007,12 @@ impl Agent {
             println!("@reasoning {level}");
         }
         let (quick, think, lined) = (ask.frame.is_none(), ask.think, ask.link.is_some());
+        let http_line = lined && self.vision.line.as_ref().is_some_and(|l| l.is_http());
         let (vision, tx) = (self.vision.clone(), self.tx.clone());
         let h = tokio::spawn(async move { vision.ask(ask, hold, |size, e| drop(tx.send(Ev::Model(id, size, e)))).await });
-        let abort = (!lined).then(|| h.abort_handle());
-        self.flights.insert(id, Flight { t0: Instant::now(), why, basis, abort, known, won: false, quick, got: false, used: false, hedged: false, think, waits: None, alive: Instant::now(), heard_of: Instant::now(), misread: false, first: None });
+        // Abort stateless requests AND dropped non-won HTTP-line requests (DeepSeek) so superseded turns don't burn tokens in the background.
+        let abort = (!lined || http_line).then(|| h.abort_handle());
+        self.flights.insert(id, Flight { t0: Instant::now(), why, basis, abort, lined, known, won: false, quick, got: false, used: false, hedged: false, think, waits: None, alive: Instant::now(), heard_of: Instant::now(), misread: false, first: None, thinking_shown: 0 });
     }
 
     fn foreground(&self) -> u64 {
@@ -1897,7 +2066,7 @@ impl Agent {
         match e {
             ModelEv::Aim { x, y } => {
                 f.got = true;
-                if !only_marks && mine && self.marking.is_none() && self.claim(id) {
+                if !only_marks && mine && self.marking.as_ref().is_none_or(|m| !m.drew) && self.claim(id) {
                     let a = self.acting.as_ref().expect("claimed");
                     let (x, y) = frame.to_desktop(x, y, size);
                     let _ = self.jobs.send(Job::Aim { gen_: a.generation, x, y, basis: a.basis.clone() });
@@ -1968,7 +2137,7 @@ impl Agent {
                             }
                         }
                     }
-                    a if only_marks || self.marking.is_some() && a.point().is_some() => {
+                    a if only_marks || self.marking.as_ref().is_some_and(|m| m.drew) && a.point().is_some() => {
                         // not now; or decided without seeing the marks that were just drawn, so it is decided again with them
                         self.log.ev("ignored", json!({"id": id, "action": a.name()}));
                         // and what comes after it relies on it
@@ -2033,7 +2202,7 @@ impl Agent {
                 }
                 let f = self.flights.remove(&id).expect("found above");
                 let waits = f.waits;
-                if f.abort.is_none() {
+                if f.lined {
                     self.line_failures = 0;
                 }
                 if f.won {
@@ -2059,7 +2228,7 @@ impl Agent {
                 self.log.ev("ask_failed", json!({"id": id, "ms": ms, "error": err}));
                 say!("模型请求失败：{err}");
                 let lost_prev = err.contains("previous_response_not_found");
-                let (quick, looks, lined) = self.flights.remove(&id).map_or((false, false, false), |f| (f.quick, f.looks(), f.abort.is_none()));
+                let (quick, looks, lined) = self.flights.remove(&id).map_or((false, false, false), |f| (f.quick, f.looks(), f.lined));
                 if lined {
                     // what is still there of the conversation is not certain, so the next question tells everything again
                     self.begin_anew("failed");
@@ -2245,6 +2414,14 @@ impl Agent {
                 let (id, corner) = match self.marking.as_ref().and_then(|m| m.reply.clone()) {
                     Some(r) => r,
                     None => {
+                        if near.is_none() && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+                            // Keep only one clean reply popup on screen in desktop mode instead of stacking r1, r2, r3...
+                            for old in self.ink.watch.seen().marks {
+                                if old.id.starts_with('r') && old.id.len() > 1 && old.id[1..].chars().all(|c| c.is_ascii_digit()) {
+                                    self.ink.post(Cmd::Erase { which: old.id.as_str().into() });
+                                }
+                            }
+                        }
                         self.replies += 1;
                         (format!("r{}", self.replies), near.map_or_else(|| self.free_place(&frame, look, scale), at))
                     }
@@ -2290,7 +2467,9 @@ impl Agent {
             Some(c) => Some(self.ink.run(c)),
             None => None,
         };
-        m.drew |= put.is_some() && effect.is_some() || effect == Some(Effect::Changed) && !matches!(a, Action::Erase { .. } | Action::ShowAgain { .. });
+        let is_reply = matches!(a, Action::Reply { .. });
+        m.drew |= (!is_reply || std::env::var_os("SAYHAND_DESKTOP_PIPE").is_none())
+            && (put.is_some() && effect.is_some() || effect == Some(Effect::Changed) && !matches!(a, Action::Erase { .. } | Action::ShowAgain { .. }));
         let result = match effect {
             None if shut => "skipped: the user has closed it",
             None => "failed: it needs two different points",
@@ -2787,14 +2966,14 @@ impl Agent {
         let (say, or) = self.how_to_answer();
         let key = keys::pretty(&self.cfg.hotkeys.confirm);
         let hint = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
-            format!("按 {key} 确认，连按两次 Esc 取消")
+            format!("说“确认 / 可以”执行，说“不要 / 取消”取消（也可按 {key}）")
         } else {
             format!("{say}“确认”{or}或按 {key} 执行，{say}“不要”{or}取消")
         };
         say!("需要确认：{what}\n  {hint}");
         self.log.ev("confirm_asked", json!({"what": self.log.private(&what)}));
         self.task.steps.push(Step { flight: id, call, private: true, ..Step::plain(step, &format!("ask_confirm({what:?})"), "", "waiting for the user") });
-        self.confirm = Some(Confirm { step, since: Instant::now(), heard: self.task.heard.len() });
+        self.confirm = Some(Confirm { step, since: Instant::now(), heard: self.task.heard.len(), what: what.clone() });
         self.task.utterance.clear();
         self.task.phrase_checked = true;
         if let Some(f) = self.store.latest() {
@@ -2896,7 +3075,7 @@ impl Agent {
         let result = match () {
             _ if found.is_empty() => "failed: there is no such earlier screen".to_string(),
             _ if pages.iter().all(shown) => "it is shown already".into(),
-            _ if self.flights.get(&flight).is_some_and(|f| f.abort.is_none()) => "done, shown together with the next screenshot".into(),
+            _ if self.flights.get(&flight).is_some_and(|f| f.lined) => "done, shown together with the next screenshot".into(),
             _ => format!("done, shown together with the next {BACK_FOR} screenshots"),
         };
         self.log.ev("look_back", json!({"pages": pages, "found": found.len()}));
@@ -3117,8 +3296,17 @@ impl Agent {
         // a request without any output for too long gets a twin; whichever answers first counts
         let mut hedge = Duration::from_millis(self.cfg.model.hedge_ms);
         static DESKTOP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some());
+        if *DESKTOP && self.acting.is_none() {
+            if let Some(f) = self.flights.values_mut().find(|f| !f.quick && !f.got && !f.looks() && f.t0.elapsed() >= Duration::from_millis(2500)) {
+                let secs = f.t0.elapsed().as_secs().max(3);
+                if f.thinking_shown == 0 || secs >= f.thinking_shown + 2 {
+                    f.thinking_shown = secs;
+                    say!("… 思考中 ({secs}s)");
+                }
+            }
+        }
         if *DESKTOP && self.cfg.model.hedge_ms == 2500 {
-            hedge = Duration::from_millis(if self.line().and_then(|l| l.number()).is_some() { 3500 } else { 4500 });
+            hedge = Duration::from_millis(if self.line().and_then(|l| l.number()).is_some() { 6000 } else { 4500 });
         }
         let racing = self.flights.values().any(|f| f.why == "hedge" && !f.used);
         // one that can be heard thinking is not late

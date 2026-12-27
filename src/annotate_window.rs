@@ -174,9 +174,9 @@ impl D2 {
                             let rect = D2D_RECT_F { left: *x0, top: *y0, right: *x1, bottom: *y1 };
                             t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }, &brush);
                             if *p == crate::annotate::PLATE {
-                                let border = D2D_RECT_F { left: x0 + 0.8, top: y0 + 0.8, right: x1 - 0.8, bottom: y1 - 0.8 };
-                                brush.SetColor(&rgba(Rgb(185, 199, 229), *alpha));
-                                t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: border, radiusX: radius, radiusY: radius }, &brush, 1.5, None);
+                                let glow = D2D_RECT_F { left: x0 + 0.5, top: y0 + 0.5, right: x1 - 0.5, bottom: y1 - 0.5 };
+                                brush.SetColor(&rgba(Rgb(206, 217, 238), 0.9 * alpha));
+                                t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: glow, radiusX: radius, radiusY: radius }, &brush, 1.0, None);
                             }
                         }
                         if text.is_empty() {

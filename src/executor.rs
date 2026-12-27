@@ -244,7 +244,7 @@ pub fn path(from: (i32, i32), to: (i32, i32), speed: Speed) -> (Vec<(i32, i32)>,
     }
     let ms = (base + per_1000px * dist / 1000.0).min(max);
     let n = (ms / 7.0).ceil().max(2.0) as usize;
-    let bend = (dist * 0.06).min(28.0) * if (from.0 ^ to.1) & 1 == 0 { 1.0 } else { -1.0 };
+    let bend = (dist * 0.02).min(7.0) * if (from.0 ^ to.1) & 1 == 0 { 1.0 } else { -1.0 };
     let pts = (1..=n)
         .map(|i| {
             let t = i as f64 / n as f64;
@@ -557,8 +557,17 @@ impl Executor {
 
     /// Moves only our own pointer.
     fn travel(&mut self, gen_: u64, x: i32, y: i32) -> Result<(), Kind> {
-        // when it is not on the screen it comes in from the edge
-        let from = self.tip.get().unwrap_or_else(|| {
+        let from = self.tip.get().or_else(|| {
+            // In desktop mode, resume smoothly from where the pointer last rested on the same display.
+            if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+                let last = self.tip.last()?;
+                let f = self.store.latest()?;
+                let inside = last.0 >= f.x && last.0 < f.x + f.w as i32 && last.1 >= f.y && last.1 < f.y + f.h as i32;
+                inside.then_some(last)
+            } else {
+                None
+            }
+        }).unwrap_or_else(|| {
             let f = self.store.latest();
             f.map_or((x, y), |f| way_in((x, y), [f.x, f.y, f.x + f.w as i32, f.y + f.h as i32]))
         });

@@ -83,6 +83,26 @@ impl Ask {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmIntent {
+    Approve,
+    Reject,
+    Modify,
+}
+
+impl ConfirmIntent {
+    pub fn parse(text: &str) -> Self {
+        let up = text.trim().to_ascii_uppercase();
+        if up.contains("APPROVE") {
+            Self::Approve
+        } else if up.contains("REJECT") {
+            Self::Reject
+        } else {
+            Self::Modify
+        }
+    }
+}
+
 /// The longest silence of a request before the connection counts as dead: thinking makes none of it visible.
 const SILENT: Duration = Duration::from_secs(12);
 const SILENT_THINKING: Duration = Duration::from_secs(60);
@@ -424,6 +444,65 @@ impl Vision {
         if let Ok(auth) = self.auth.header().await {
             let _ = self.http.get(b.at(&if b.api == Api::OpenAi { format!("models/{}", b.model) } else { "models".into() })).header(AUTHORIZATION, auth).send().await;
         }
+    }
+
+    /// Lightweight text-only 3-way confirmation intent check (APPROVE / REJECT / MODIFY).
+    pub async fn judge_confirm(&self, what: &str, said: &str) -> Result<ConfirmIntent> {
+        let m = &self.provider;
+        let instructions = "判断用户对“待确认操作”的语音回应意图。只输出一个英文单词，不要解释：\n- APPROVE：同意执行该待确认操作（包括直接同意如“确认/可以/好的/行/发吧/OK/没问题”，以及顺着待确认操作复述或确认其中做法，如待确认是“不保存并关闭”，用户说“不用保存/直接关/不保存”都属于 APPROVE）\n- REJECT：明确拒绝、取消或反悔停止（如“不要这样/算了/取消/先别关/还是保存吧”）\n- MODIFY：提出了修改目标或新的不同指令（如“先别发，改成发给小王”）";
+        let user_text = format!("待确认操作：{what}\n用户回应：{said}");
+        let mut body = json!({
+            "model": m.model,
+            "stream": true,
+            "reasoning": {"effort": "none"},
+            "instructions": instructions,
+            "input": [{"role": "user", "content": user_text}],
+        });
+        if m.api == Api::OpenAi {
+            body["store"] = json!(false);
+            if self.auth.plan().is_none() {
+                body["service_tier"] = json!(m.tier);
+            }
+        }
+        if let Some(p) = self.auth.plan() {
+            p.fit(&mut body)?;
+        }
+        let resp = tokio::time::timeout(Duration::from_secs(5), self.send(body)).await.context("确认意图超时")??;
+        let mut pieces = Pieces::Http { buf: vec![], stream: Box::pin(resp.bytes_stream()) };
+        let mut out = String::new();
+        while let Ok(Ok(Some(e))) = tokio::time::timeout(Duration::from_secs(4), pieces.next()).await {
+            match e["type"].as_str().unwrap_or("") {
+                "response.output_text.delta" => {
+                    if let Some(d) = e["delta"].as_str() {
+                        out += d;
+                    }
+                }
+                "response.output_text.done" => {
+                    if out.is_empty()
+                        && let Some(t) = e["text"].as_str()
+                    {
+                        out = t.into();
+                    }
+                }
+                "response.completed" => {
+                    if out.is_empty()
+                        && let Some(arr) = e["response"]["output"].as_array()
+                    {
+                        for item in arr {
+                            for c in item["content"].as_array().into_iter().flatten() {
+                                if let Some(t) = c["text"].as_str() {
+                                    out += t;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                "response.failed" | "error" => break,
+                _ => {}
+            }
+        }
+        Ok(ConfirmIntent::parse(&out))
     }
 
     /// One request by itself. On the plan two things can be put right, each once: the tier and the token.
