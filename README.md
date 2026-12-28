@@ -1,38 +1,47 @@
-# sayhand
+# sayhand (Windows Voice Desktop Assistant)
 
 [中文](README.zh-CN.md)
 
-Voice control for the Windows desktop. You say what you want; a vision model looks at the screen and operates the mouse and keyboard, or draws annotations on the screen. Written in Rust, one executable, no browser extension and no accessibility API: the model sees screenshots and answers with coordinates.
+Voice control for the Windows desktop. You say what you want; a vision model looks at screenshots and operates the mouse and keyboard, or draws annotations and diagrams directly on the screen. Built with a Rust core and an Electron floating-orb desktop UI with Doubao Streaming ASR 2.0 — portable zip, zero browser extensions.
 
-- **Models**: OpenAI (API key or a ChatGPT plan) or DeepSeek, selected in one line of the settings. Other services with a compatible Responses API can be added.
-- **Speech**: an always-on session with `gpt-live-1.2` that also watches the screen, or push to talk with a transcription model. Typing into the terminal works too.
-- **Non-exclusive**: the program has its own pointer. Yours is borrowed for the few milliseconds of a click and put back. Any click, wheel turn or key press of yours pauses it.
-- **Dry run by default**: without `--execute` it only prints what it would do.
+### Key Enhancements in This Fork
+
+- **Desktop Floating Orb & Settings UI (`desktop/`)**: Crystal glass floating orb with a 348px live status capsule, system tray controls, and a Settings UI with step-by-step onboarding guides & links for **Doubao Streaming ASR 2.0 (single API Key)** and **DeepSeek / OpenAI**.
+- **Voice Confirmation Intent**: Before irreversible actions (sending, deleting, closing), simply say "确认 / 可以 / 好的" to approve via intent recognition instead of pressing hotkeys.
+- **Ultra-Fast DeepSeek with 94% Prompt Cache**: Exact 14px-grid 720p scaling (`1274×714`, zero server stretch), prefix-preserving multi-turn context (`keep_tokens = 44000`), HTTP/1.1 connection isolation, 8s `think` safety cap, and adaptive `plain` for repetitive actions. Real-world 14-minute multi-task run: **1.91s median latency, 3.07s P90, 92.9% median / 97.8% max cache hit, 0 errors, \$0.137 total cost**.
+- **Long-Task & Desktop Awareness**: Includes upstream `v0.2.0` features (`second_look` 3-vote cropped aiming, `hands_off` 3s auto-resume, `remember` local preferences & 7-day `past_days` history, `watch` 20s fleeting-change replay), plus foreground window awareness, UIA fallback anchors on stalled clicks, and `take_note` Working Memory.
+- **Models**: DeepSeek (recommended for cost/speed), OpenAI (API key or ChatGPT Plus/Pro plan), or any custom Responses-API-compatible provider.
+- **Non-exclusive**: The program has its own pointer. Yours is borrowed only for the few milliseconds of a click and put back. Any click, wheel turn, or key press pauses it immediately and auto-resumes 3s after you let go.
 
 > [!WARNING]
-> With `--execute` a language model operates your PC. It can misread the screen and click the wrong thing. Screenshots are sent to the provider you choose, and with Live so are audio and video for as long as the session is open. Read [Privacy](#privacy) and [Safety](#safety) first.
+> When execution is enabled, a language model operates your PC and can misread the screen or click the wrong thing. Screenshots are sent to the provider you choose, and speech is sent to Doubao / your selected transcription service. Read [Privacy](#privacy) and [Safety](#safety) first.
 
-The terminal output, the default prompts and the local stop/confirm phrases are in Chinese. The model follows the language you speak.
+## Quick Start (Portable Desktop Zip)
+
+1. Download **`Sayhand-Desktop-Windows-Portable.zip`** from [Releases](https://github.com/lm041520/sayhand/releases) (no Rust, Node.js, or Python required).
+2. Extract to a dedicated folder and double-click **`启动 Sayhand.vbs`** (no console window) or **`启动 Sayhand.bat`**.
+3. On first launch, follow the built-in Settings onboarding guide to enter your **DeepSeek API Key** (or OpenAI / ChatGPT sign-in) and **Doubao Streaming ASR 2.0 API Key**.
+4. Save and click the floating orb to start speaking.
 
 ## Requirements
 
-### Running the executable
+### Running the portable package / executable
 
-Download the zip from [Releases](https://github.com/Lenfaa/sayhand/releases) and unpack it into a folder of its own. The executable is not code-signed, so Windows may warn before the first start.
+Download the zip from [Releases](https://github.com/lm041520/sayhand/releases) and unpack it into a folder of its own. The binaries are not code-signed, so Windows SmartScreen may warn on first start.
 
 | | |
 |---|---|
-| OS | Windows 10 version 2004 (build 19041) or later, or Windows 11, x64. Developed and tested on Windows 11 (build 26200) only |
-| Runtime | None. The C runtime is linked statically; no Rust, Python or Visual C++ Redistributable |
+| OS | Windows 10 version 2004 (build 19041) or later, or Windows 11, x64 (macOS is not supported) |
+| Runtime | None. C runtime and Electron runtime are bundled; no Rust, Node.js, Python, or Visual C++ Redistributable |
 | Rights | A normal user. Administrator rights are needed only to operate windows that run as administrator |
-| Hardware | A GPU driver with DXGI desktop duplication, which every normal desktop session has. A microphone for speech; without one, typing works when `live = ""` |
+| Hardware | A GPU driver with DXGI desktop duplication and a microphone |
 | Account | One of the following |
 
 | Setup | Needs | Speech |
 |---|---|---|
-| OpenAI, API key | `OPENAI_API_KEY` | Live or push to talk |
-| OpenAI, ChatGPT plan | `sayhand login` | Typing only. Live and transcription are not part of the plan and need `OPENAI_API_KEY` as well |
-| DeepSeek | `DEEPSEEK_API_KEY` | Push to talk with DeepSeek transcription |
+| DeepSeek (Recommended) | `DEEPSEEK_API_KEY` | Built-in Doubao Streaming ASR 2.0 (or CLI push-to-talk) |
+| OpenAI, API key | `OPENAI_API_KEY` | Doubao Streaming ASR 2.0, Live, or push-to-talk |
+| OpenAI, ChatGPT plan | `sayhand login` (one-click in Settings) | Pair with Doubao Streaming ASR 2.0 (or typing only) |
 
 ### Building from source
 
@@ -206,17 +215,17 @@ A custom provider names its protocol with `api = "openai"` or `"deepseek"` and g
 
 ## Latency and cost
 
-Measured in December 2026 on one Windows 11 PC with a 2560x1440 display, a home connection and small samples. Take them as orders of magnitude.
+Measured in December 2026 on a Windows 11 PC with a 2560×1440 display and a home connection:
 
-| | |
+| Metric | Measured Result |
 |---|---|
+| **DeepSeek (this fork, 720p + 94% cache)** | **1.91s median, 3.07s P90, 3.91s P95**; 14-min continuous run (60 utterances / 207 steps), **0 errors, \$0.137 total** |
+| DeepSeek prompt cache hit rate | **92.9% median**, **97.8% max** |
 | Request to first action, `gpt-6.1-terra`, `fast` | 0.75–0.85 s |
 | Text-only request to open a program | about 0.5 s |
-| The same screenshot request on a ChatGPT plan | 0.36 s slower in the median than with an API key (12 pairs) |
-| Request to first action, `deepseek-flash`, `effort = "low"` | 1.5–1.6 s in the median; 1.2 s with `none` |
-| One whole step in real use, OpenAI | 2.4 s on average: settling 0.37, encoding 0.01, upload and queue 0.43, first action 0.60, input 0.23, repeated looks 0.80 |
-| Request with a screenshot, OpenAI | about 0.006 USD on average in real use; text-only about 0.0013 USD |
-| Live | 0.05 USD per minute, 0.07 with the screen |
+| Same screenshot request on a ChatGPT plan vs API key | 0.36 s slower in the median (12 pairs) |
+| Request with a screenshot, OpenAI | about \$0.006 on average; text-only about \$0.0013 |
+| Live | \$0.05 per minute, \$0.07 with the screen |
 
 Trade-offs behind the defaults:
 

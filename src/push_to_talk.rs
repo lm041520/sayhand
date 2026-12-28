@@ -22,14 +22,14 @@ const TAP: Duration = Duration::from_millis(400);
 const REFUSAL: usize = 6;
 
 fn needs_plan(words: &str) -> bool {
-    words.chars().filter(|c| c.is_alphanumeric()).count() >= 36 ||
-        ["然后", "接着", "对比", "比较", "分析", "汇总", "计算一下", "排查", "重试", "不对", "重新检查"]
-            .iter().any(|w| words.contains(w))
+    ["对比", "比较", "分析", "汇总", "计算一下", "排查", "重试", "不对", "重新检查"]
+        .iter().any(|w| words.contains(w))
 }
 
 #[test]
 fn desktop_planning_examples() {
     assert!(!needs_plan("打开计算器"));
+    assert!(!needs_plan("你直接在这个白板上用画图工具，然后把这个框架画出来"));
     assert!(needs_plan("打开网页，然后比较两个商品的价格"));
     assert!(needs_plan("刚才结果不对，重新检查"));
 }
@@ -342,6 +342,7 @@ impl Agent {
         (t.engaged, t.addressed, t.think) = (true, 1.0,
             std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some()
             && self.cfg.provider.name == "deepseek" && needs_plan(words));
+        t.plain_streak = 0;
         t.spoken_to();
         if answers {
             let confirmed = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {

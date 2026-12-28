@@ -135,8 +135,8 @@ impl ConfirmIntent {
 }
 
 /// The longest silence of a request before the connection counts as dead: thinking makes none of it visible.
-const SILENT_QUICK: Duration = Duration::from_secs(12);
-const SILENT: Duration = Duration::from_secs(22);
+const SILENT_QUICK: Duration = Duration::from_secs(10);
+const SILENT: Duration = Duration::from_secs(12);
 const SILENT_THINKING: Duration = Duration::from_secs(60);
 /// Nobody waits longer than this for a second look: then the place stays as it was.
 const SECOND_LOOK: Duration = Duration::from_millis(3500);
@@ -242,11 +242,13 @@ pub fn client() -> Result<reqwest::Client> {
     Ok(builder
         // the APIs never redirect; whatever does shall not get a screenshot
         .redirect(reqwest::redirect::Policy::none())
+        // HTTP/1.1 keeps TLS connections pooled while isolating concurrent requests onto separate sockets
+        // so one half-dead HTTP/2 stream never stalls primary + racing/retry flights together.
+        .http1_only()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(SILENT_THINKING)
-        .pool_idle_timeout(Duration::from_secs(300))
-        .http2_keep_alive_interval(Duration::from_secs(20))
-        .http2_keep_alive_while_idle(true)
+        .tcp_keepalive(Some(Duration::from_secs(10)))
+        .pool_idle_timeout(Duration::from_secs(90))
         .build()?)
 }
 

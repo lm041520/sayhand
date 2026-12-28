@@ -283,6 +283,8 @@ struct Task {
     preview_turned: bool,
     last_quick_len: usize,
     last_quick_at: Instant,
+    /// Consecutive turns in this task where the non-thinking `plain` race beat the thinking flight.
+    plain_streak: u8,
 }
 
 impl Task {
@@ -329,6 +331,7 @@ impl Task {
             preview_turned: false,
             last_quick_len: 0,
             last_quick_at: now - Duration::from_secs(10),
+            plain_streak: 0,
         }
     }
 
@@ -1533,6 +1536,7 @@ impl Agent {
         t.phrase_checked = false;
         if !t.nothing_new(text) {
             t.unseen.get_or_insert(now);
+            t.plain_streak = 0;
         }
         (t.last_heard, t.touched) = (now, now);
         // what is done is not taken up again for the tail of its sentence
@@ -1863,30 +1867,41 @@ impl Agent {
             thinking: from_head.is_some_and(|h| h.known.think),
         });
         if conn.is_none() && !looks {
-            self.filmed = None;
+            (self.filmed, self.closer, self.sharp) = (None, None, false);
         }
         if !looks {
             self.emit_progress(if think { "planning" } else { "thinking" }, if think { "规划步骤…" } else { "观察屏幕…" }, false, 0);
         }
-        let ask = Ask { frame: Some(frame), back, text, marks: (false, false), views, film, think, plain: false, effort, size, scale, link };
-        let again = (self.cfg.provider.plain_after_ms > 0 && !looks && !think).then(|| ask.clone());
+        let last_unmoved = self.task.steps.iter().rev().find(|s| !s.aside() && !s.mark).is_some_and(|s| s.unmoved);
+        if think || self.is_stalled() || self.task.trouble > 0 || recent_fail || last_unmoved {
+            self.task.plain_streak = 0;
+        }
+        let plain_now = self.cfg.provider.plain_after_ms > 0
+            && self.task.plain_streak >= 2
+            && !looks
+            && !think
+            && matches!(why, "next step" | "screen");
+        let ask = Ask { frame: Some(frame), back, text, marks: (false, false), views, film, think, plain: plain_now, effort, size, scale, link };
+        let again = (self.cfg.provider.plain_after_ms > 0 && !looks && !plain_now).then(|| ask.clone());
         self.launch(id, why, ask, hold, basis, known);
         if let Some(f) = self.flights.get_mut(&id) {
             f.ask = again;
+            f.plain = plain_now;
         }
     }
 
     /// Nobody likes to watch a computer that does nothing. What is thought about for too long is asked once more without thinking, about the
     /// screen as it is now. The one that thinks goes on, and whichever moves first counts.
     fn ask_plainly(&mut self) {
-        let after = Duration::from_millis(self.cfg.provider.plain_after_ms);
+        let base_ms = self.cfg.provider.plain_after_ms;
         let busy = self.acting.is_some() || self.marking.is_some() || self.paused.is_some() || self.confirm.is_some() || self.look.is_some() || self.held.is_some() || self.task.finished.is_some();
-        if after.is_zero() || busy || self.flights.values().any(|f| f.plain || !f.quick && f.got) {
+        if base_ms == 0 || busy || self.flights.values().any(|f| f.plain || !f.quick && f.got) {
             return;
         }
-        let Some((&of, f)) = self.flights.iter_mut().rfind(|(_, f)| f.ask.is_some() && f.t0.elapsed() > after) else { return };
+        let wait_for = |f: &Flight| Duration::from_millis(if f.think { base_ms.max(8000) } else { base_ms });
+        let Some((&of, f)) = self.flights.iter_mut().rfind(|(_, f)| f.ask.is_some() && f.t0.elapsed() > wait_for(f)) else { return };
         let (ms, why, mut ask, mut basis, mut known) = (f.t0.elapsed().as_millis() as u64, f.why, f.ask.take().expect("just looked"), f.basis.clone(), f.known.clone());
-        self.flights.values_mut().filter(|f| f.t0.elapsed() > after).for_each(|f| f.ask = None);
+        self.flights.values_mut().filter(|f| f.t0.elapsed() > wait_for(f)).for_each(|f| f.ask = None);
         let Some(hold) = self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, ask.images()) else { return };
         if let Some(frame) = self.picture().filter(|f| f.display == basis.frame.display) {
             (ask.frame, known.frame) = (Some(frame.clone()), frame.clone());
@@ -1907,7 +1922,11 @@ impl Agent {
         let Some(kept) = self.flights.get_mut(&id).and_then(|f| f.unsure.as_mut()) else { return };
         let moves = match &e {
             ModelEv::Aim { .. } => true,
-            ModelEv::Call { action, .. } => action.by_hand() && !matches!(action, Action::Wait { .. } | Action::Pause { .. }) || action.points_out(),
+            ModelEv::Call { action, .. } => {
+                action.by_hand() && !matches!(action, Action::Wait { .. } | Action::Pause { .. })
+                    || action.points_out()
+                    || matches!(action, Action::Erase { .. })
+            }
             _ => false,
         };
         let over = matches!(e, ModelEv::End { .. } | ModelEv::Failed(_));
@@ -2376,9 +2395,16 @@ impl Agent {
         }
         let Some(f) = self.flights.get_mut(&id).filter(|f| !f.used) else { return false };
         f.won = true;
-        let fast = f.quick;
+        let (fast, plain, hedged) = (f.quick, f.plain, f.hedged);
         let basis = f.basis.clone();
         self.flights.retain(|&k, _| k == id);
+        if !fast {
+            if plain && hedged {
+                self.task.plain_streak = self.task.plain_streak.saturating_add(1);
+            } else if !plain {
+                self.task.plain_streak = 0;
+            }
+        }
         self.halted = false;
         // whatever is given up is given up with a new number, so what is held down for the next answer stays down
         let generation = self.generation.load(Ordering::Relaxed);
@@ -2620,10 +2646,12 @@ impl Agent {
                 say!("模型请求失败：{err}");
                 let lost_prev = err.contains("previous_response_not_found");
                 let (quick, looks, lined) = self.flights.remove(&id).map_or((false, false, false), |f| (f.quick, f.looks(), f.lined));
+                let is_http = self.vision.line.as_ref().is_some_and(|l| l.is_http());
                 if lined {
                     // what is still there of the conversation is not certain, so the next question tells everything again
                     self.begin_anew("failed");
-                    if !lost_prev {
+                    // Only penalize true persistent WebSocket lines; HTTP-backed lines (DeepSeek) don't benefit from 60s amnesia fallback.
+                    if !lost_prev && !is_http {
                         (self.line_failures, self.line_failed) = (self.line_failures + 1, Instant::now());
                         if self.line_failures == LINE_FAILURES {
                             say!("长连接不可用，改用单次请求");
