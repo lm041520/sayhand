@@ -2,7 +2,10 @@
 
 # input, as steps of act
 act = "用鼠标和键盘操作电脑：一步，或者好几步按顺序做，中间不再看屏幕。现在这张截图就能定下来的步骤都写在这一次里。steps 里每一步以 do 开头，do 只有这几种：click、double_click、right_click、move、drag、hold、release、scroll、type_text、hotkey、open_app、pause、wait、task、take_note。"
+act_film = "还有 watch。"   # added with [model] film
 click = "左键点一下截图上的 (x, y)。原点在左上角。"
+target = "要点的是什么、长什么样、在哪一块或挨着什么，比如：顶上工具栏里的保存图标，软盘样子。"
+small = "它左右很窄，或者旁边紧挨着差不多大小的，容易点到隔壁，就是 true：小图标、小箭头、小叉、复选框、日历里的一天、计算器的按键，还有成排的短菜单名和标签。单独的按钮、输入框、下拉框、列表里的一行、一整行的菜单项和链接，都是 false。"
 double_click = "双击，比如打开桌面图标或文件。"
 right_click = "右键点一下。"
 move = "把鼠标移到 (x, y)，不点，比如让悬停菜单出来。按住鼠标键的时候，就是拖着走。"
@@ -17,11 +20,21 @@ pause = "写在两步之间：后一步在前一步之后过这么多毫秒再�
 act_wait = "写在最后：等下一张图，不用写时间。画面动过又停稳了，就截给你；一直没有动静，大约 1.5 秒后也会截；一直在动，最多等 2.5 秒。用在做完以后要打开、要加载的时候。不写它，程序也会等画面停下来再截图，只是等得短一点。"
 task = "给正在做的事起个名字，显示在屏幕顶上给用户看，两到十个字，比如：比较显卡价格。name=null 是收起来。"
 take_note = "给自己记一笔：查到了什么、排除了什么、接下来做什么。"
+watch = "回看刚过去的 20 秒：程序一直替你留着屏幕的画面，用户跟你说话以前的也在。用户问刚才屏幕上有什么、他刚才做了什么，或者有提示、口令、动画一闪而过，就用它。(x, y) 到 (to_x, to_y) 是要看的那一块，不知道在哪，就给整个屏幕；画面和下一张截图一起给你。和别的步骤写在同一次里，看的是它们做完以后的。现在的截图上看得到的，不用它。"
 
 # screenshots
 look_closer = "放大屏幕上的一块：(x, y) 是它的左上角，(to_x, to_y) 是右下角，按现在这张截图算。放大的图和下一张截图一起给你，用来读小字、认小图标、找准挤在一起的按钮。"
+look_closer_second_look = "只是要点一个小东西，不用它：直接 click，写 small=true。"   # added with second_look
 look_back = "再看一次下面列出的之前的画面，最多四张，会和下一张截图一起给你。用在用户或者任务提到、而现在已经看不到的东西上。只能看：坐标总是按现在的屏幕算。"
+past_days = "查前些天的使用记录：哪天、用户说了什么、做到哪、你怎么回的。用户问起昨天、前几天做过什么，或者要接着做那时候的事，才用。from 和 to 是日期，写成 2026-12-26 的样子；只查一天就写成一样的。"
+remember = "记住用户以后都要怎样，或者改掉、去掉以前记的。程序照用户自己说的话去记，再显示给他看，所以不用填什么，也不用再回一句。密码和 key 它不记。可以和别的写在同一次里；没有别的事，后面接着 done。"
 switch_display = "换到另一块屏幕，下一张截图就是它的。坐标总是按你看到的那张截图算。"
+
+# the second look at a small target before it is clicked ([provider.*] second_look): a request of its own with an enlarged crop
+second_look = "图是电脑屏幕上放大了的一块。找到说的那个东西，指出它的正中间；图上真的没有，才 missing。只调用一次函数。"
+second_look_target = "要点的是：{target}"
+point = "它的正中间在这张图上的位置，单位是像素，原点在左上角。"
+missing = "这张图上没有它。"
 
 # annotations
 draw = "在屏幕上画一笔。它不属于任何窗口，点击会穿过去。line：依次经过这些点的平滑的线；最常用的是在目标下面画一条短横线，也可以打钩、画括号。arrow：从第一个点到第二个点，尖头在第二个点。circle 和 box 绕着目标画：给出目标的两个对角，笔自己会留一点空。用屏幕上已经有的 id，就是换掉它。画示意图时，text 是写在框里、圈里或者箭头上的字；箭头的两端落在两个框里或框边，就会接在框边上。"
@@ -43,6 +56,9 @@ stay = "short：几秒，够看一遍。long：大约半分钟。keep：一直�
 wait = "现在没有要做的。for=user：等用户说话。for=step：接下来这一步由用户自己动手，你已经标出来了；用户点过或者打过字以后，你会收到新截图。for=screen：还在加载、打开、安装、下载，或者要等屏幕上先发生什么；发生了会再叫你。"
 ask_confirm = "做收不回来的一步之前，先问用户。what 用一句短话写清楚要做什么、对什么做，用用户说的语言，写成能放进“要……吗？”里的样子。"
 done = "用户要的都办完了，屏幕上也看得到。"
+
+# the user's lasting wishes: a request of its own that sees only what the user said, see remember in notes.toml
+change = "改偏好：remove 是要去掉的编号，add 是要加上的句子。没有要改的，两个都给空的。"
 
 # text-only request
 quick_open_app = "从开始菜单打开一个程序。"

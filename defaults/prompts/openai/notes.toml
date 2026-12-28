@@ -27,3 +27,9 @@ tidy = "没有人说新的话。这一次只看你留在屏幕上的字：用户
 
 # Live noticed something on the screen
 watched = "没有人说新的话。一直看着屏幕的那位觉得，屏幕上的情况可能该做下一步了。不是的话：还有事情在进行就 wait for=screen，没有就 done。"
+
+# the user had taken the mouse or typed, and has kept still since ([session] go_on_s)
+hands_off = "用户刚才自己动了鼠标或键盘，现在停手 {seconds} 秒了，没有说不要做。看新截图再定：只是碰了一下，就从现在的画面接着做；他已经替你做了的，不用再做；他改了主意，或者正在忙别的、你一动手就会打扰他，就 wait for=user。"
+
+# what is to be kept of the user's wishes (remember): a request of its own with the preferences so far and the user's own words, nothing from the screen
+remember = "你替电脑助手保管用户的偏好：他希望助手以后一直照着做的事，一条一句短话。你会看到现在的偏好和用户说的话，照他刚说的意思改：要记的写进 add，要去掉的把编号写进 remove；改一条，就是去掉旧的、加上新的，跟新说法冲突的旧条也去掉。照他的意思、用他说的语言写，不添他没说的。只管这一次的事、别人说的话、听不出以后都要这样的，不记。密码、验证码、key、卡号不记。"

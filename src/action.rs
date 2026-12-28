@@ -61,6 +61,12 @@ pub enum Action {
     SwitchDisplay { screen: i32 },
     /// See earlier screens again.
     LookBack { pages: Vec<i32> },
+    /// Look up what the user did on these days (kept locally only).
+    PastDays { from: String, to: String },
+    /// Remember/update the user's lasting preferences (handled by a separate screen-blind request).
+    Remember,
+    /// Watch what came and went in this area during the last seconds.
+    Watch { part: [i32; 4] },
     /// See the screen sharply once; or only the part between two corners, as large as it can be shown.
     LookCloser { part: Option<[i32; 4]> },
     /// What the user reads at the top of the screen while this task goes on; None: nothing in particular.
@@ -95,19 +101,20 @@ pub fn draws(name: &str) -> bool {
 
 /// Nothing after one of these can count: what to do then depends on the user, on another picture, or there is nothing left to do.
 pub fn ends_the_answer(name: &str) -> bool {
-    ["wait", "ask_confirm", "switch_display", "look_back", "look_closer", "done"].contains(&name)
+    ["wait", "ask_confirm", "switch_display", "look_back", "past_days", "look_closer", "done"].contains(&name)
 }
 
 /// Neither done to the computer nor drawn on the screen: they may stand anywhere in an answer.
 pub fn aside(name: &str) -> bool {
-    ["task", "take_note"].contains(&name)
+    ["task", "take_note", "remember", WATCH].contains(&name)
 }
 
 /// The function that takes a list of steps. Asked for one function call for each step, the model gives one step an answer, however much it is told
 /// that it could give more; asked for a list, it writes them all down.
 pub const ACT: &str = "act";
-const STEPS: [&str; 15] =
-    ["click", "double_click", "right_click", "move", "drag", "hold", "release", "scroll", "type_text", "hotkey", "open_app", "pause", "wait", "task", "take_note"];
+pub const WATCH: &str = "watch";
+const STEPS: [&str; 16] =
+    ["click", "double_click", "right_click", "move", "drag", "hold", "release", "scroll", "type_text", "hotkey", "open_app", "pause", "wait", "task", "take_note", WATCH];
 
 /// One of the steps `act` takes.
 pub fn is_step(name: &str) -> bool {
@@ -115,10 +122,10 @@ pub fn is_step(name: &str) -> bool {
 }
 
 /// How each step is written, for a model that has written one that cannot be read.
-const WRITTEN: [&str; 15] = [
-    r#"{"do":"click","x":700,"y":80}"#,
-    r#"{"do":"double_click","x":60,"y":120}"#,
-    r#"{"do":"right_click","x":700,"y":80}"#,
+const WRITTEN: [&str; 16] = [
+    r#"{"do":"click","target":"右上角的关闭小叉","small":true,"x":700,"y":80}"#,
+    r#"{"do":"double_click","target":"桌面上的回收站图标","small":false,"x":60,"y":120}"#,
+    r#"{"do":"right_click","target":"文件列表里的报告.docx","small":false,"x":700,"y":80}"#,
     r#"{"do":"move","x":700,"y":80}"#,
     r#"{"do":"drag","x":200,"y":300,"to_x":600,"to_y":300}"#,
     r#"{"do":"hold","keys":"ctrl"}"#,
@@ -131,6 +138,7 @@ const WRITTEN: [&str; 15] = [
     r#"{"do":"wait"}"#,
     r#"{"do":"task","name":"比较价格"}"#,
     r#"{"do":"take_note","text":"第一家 30 元"}"#,
+    r#"{"do":"watch","x":100,"y":100,"to_x":500,"to_y":400}"#,
 ];
 
 /// What to tell the model about a step the program could not read: `name` is what it called it. `tools`: the functions it was offered.
@@ -188,6 +196,9 @@ impl Action {
             "ask_confirm" => Self::AskConfirm { what: s("what")? },
             "switch_display" => Self::SwitchDisplay { screen: n("screen")? },
             "look_back" => Self::LookBack { pages: f.get("pages")?.as_array()?.iter().map(|v| v.as_i64().map(|v| v as i32)).collect::<Option<_>>()? },
+            "past_days" => Self::PastDays { from: s("from")?, to: s("to")? },
+            "remember" => Self::Remember,
+            WATCH => Self::Watch { part: [n("x")?, n("y")?, n("to_x")?, n("to_y")?] },
             "look_closer" => {
                 let corners = ["x", "y", "to_x", "to_y"].map(n);
                 let part = corners.iter().all(Option::is_some).then(|| corners.map(|v| v.unwrap_or_default()));
@@ -247,6 +258,11 @@ impl Action {
     /// Only draws or writes over the screen.
     pub fn is_mark(&self) -> bool {
         draws(&self.name())
+    }
+
+    /// Shows the user something on the screen, other than an answer in words. A wrong one is soon put right.
+    pub fn points_out(&self) -> bool {
+        matches!(self, Self::Draw { .. } | Self::Label { .. } | Self::MoveMark { .. } | Self::Restyle { .. } | Self::ShowAgain { .. })
     }
 
     /// Presses a mouse button at a point.
@@ -331,6 +347,9 @@ impl Action {
             Self::AskConfirm { what } => format!("请求确认：{what}"),
             Self::SwitchDisplay { screen } => format!("切换到屏幕 {screen}"),
             Self::LookBack { .. } => "查看之前的画面".into(),
+            Self::PastDays { .. } => "查看使用记录".into(),
+            Self::Remember => "记住偏好".into(),
+            Self::Watch { .. } => "留意一处的变化".into(),
             Self::LookCloser { part: None } => "请求清晰截图".into(),
             Self::LookCloser { .. } => "放大局部".into(),
             Self::Task { name } => name.as_ref().map_or("隐藏任务名".into(), |n| format!("任务“{n}”")),
@@ -371,6 +390,9 @@ impl Action {
             Self::AskConfirm { what } => format!("ask_confirm({what:?})"),
             Self::SwitchDisplay { screen } => format!("switch_display({screen})"),
             Self::LookBack { pages } => format!("look_back({})", pages.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")),
+            Self::PastDays { from, to } => format!("past_days({from} to {to})"),
+            Self::Remember => "remember".into(),
+            Self::Watch { part: [x, y, a, b] } => format!("watch({x}, {y} to {a}, {b})"),
             Self::LookCloser { part: None } => "look_closer".into(),
             Self::LookCloser { part: Some([x, y, a, b]) } => format!("look_closer({x}, {y} to {a}, {b})"),
             Self::Task { name } => name.as_ref().map_or("task(null)".into(), |n| format!("task({n:?})")),
@@ -506,22 +528,33 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
     let stay = json!({"type": "string", "enum": annotate::STAYS, "description": p.tool("stay")});
     let mark = json!({"type": "string", "description": p.tool("mark_id")});
     let xy = json!({"x": int, "y": int});
+    // For DeepSeek (`case.parts`), naming the target before x/y improves accuracy and enables `second_look` on small targets.
+    let pressed = if case.parts {
+        let mut all = json!({"target": {"type": "string", "description": p.tool("target")}, "small": {"type": "boolean", "description": p.tool("small")}, "x": int, "y": int});
+        if !case.twice {
+            all.as_object_mut().expect("object").shift_remove("small");
+        }
+        all
+    } else {
+        xy.clone()
+    };
     let f = |name: &str, props: Value| {
         let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
         json!({"type": "function", "name": name, "description": p.tool(name), "strict": true,
             "parameters": {"type": "object", "properties": props, "required": required, "additionalProperties": false}})
     };
-    let steps: Vec<Value> = STEPS.iter().map(|&name| {
+    let steps: Vec<Value> = STEPS.iter().filter(|&&name| name != WATCH || case.film).map(|&name| {
         let fields = match name {
             "scroll" => json!({"x": int, "y": int, "direction": {"type": "string", "enum": ["up", "down"]}, "notches": int}),
-            "drag" => json!({"x": int, "y": int, "to_x": int, "to_y": int}),
+            "drag" | WATCH => json!({"x": int, "y": int, "to_x": int, "to_y": int}),
             "type_text" | "take_note" => json!({"text": string}),
             "hotkey" | "hold" => json!({"keys": string}),
             "open_app" => json!({"name": string}),
             "task" => json!({"name": {"type": ["string", "null"]}}),
             "pause" => json!({"ms": int}),
             "release" | "wait" => json!({}),
-            _ => xy.clone(),
+            "move" => xy.clone(),
+            _ => pressed.clone(),
         };
         // what kind of step it is comes first, so that it can be begun while the next ones are still on their way
         let mut props = Map::from_iter([("do".to_string(), json!({"type": "string", "enum": [name]}))]);
@@ -531,9 +564,17 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
         let about = p.tool(if name == "wait" { "act_wait" } else { name });
         json!({"type": "object", "description": about, "properties": props, "required": required, "additionalProperties": false})
     }).collect();
-    let mut all = vec![f(ACT, json!({"steps": {"type": "array", "items": {"anyOf": steps}}}))];
+    let mut act = f(ACT, json!({"steps": {"type": "array", "items": {"anyOf": steps}}}));
+    if case.film {
+        act["description"] = json!(format!("{}{}", p.tool(ACT), p.tool("act_film")));
+    }
+    let mut all = vec![act];
     if case.parts {
-        all.push(f("look_closer", json!({"x": int, "y": int, "to_x": int, "to_y": int})));
+        let mut look = f("look_closer", json!({"x": int, "y": int, "to_x": int, "to_y": int}));
+        if case.twice {
+            look["description"] = json!(format!("{}{}", p.tool("look_closer"), p.tool("look_closer_second_look")));
+        }
+        all.push(look);
     } else if case.small {
         all.push(f("look_closer", json!({})));
     }
@@ -556,6 +597,12 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
         all.push(f("switch_display", json!({"screen": int})));
     }
     all.push(f("look_back", json!({"pages": {"type": "array", "items": int}})));
+    if case.records {
+        all.push(f("past_days", json!({"from": string, "to": string})));
+    }
+    if case.memory {
+        all.push(f("remember", json!({})));
+    }
     if case.ask_first {
         all.push(f("ask_confirm", json!({"what": string})));
     }
@@ -605,6 +652,27 @@ pub fn quick_tools(p: &Prompts, marks: bool, past: bool) -> Value {
     }
     all.push(f("wait", json!({"for": {"type": "string", "enum": ["user"]}})));
     json!(all)
+}
+
+/// The functions for DeepSeek's cropped second look at a small target.
+pub fn second_look_tools(p: &Prompts) -> Value {
+    let f = |name: &str, props: Value| {
+        let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
+        json!({"type": "function", "name": name, "description": p.tool(name), "strict": true,
+            "parameters": {"type": "object", "properties": props, "required": required, "additionalProperties": false}})
+    };
+    let int = json!({"type": "integer"});
+    json!([f("point", json!({"x": int, "y": int})), f("missing", json!({}))])
+}
+
+/// The function for updating the user's lasting preferences (screen-blind request).
+pub fn wish_tools(p: &Prompts) -> Value {
+    let f = |name: &str, props: Value| {
+        let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
+        json!({"type": "function", "name": name, "description": p.tool(name), "strict": true,
+            "parameters": {"type": "object", "properties": props, "required": required, "additionalProperties": false}})
+    };
+    json!([f("change", json!({"remove": {"type": "array", "items": {"type": "integer"}}, "add": {"type": "array", "items": {"type": "string"}}}))])
 }
 
 #[cfg(test)]
@@ -746,7 +814,7 @@ mod tests {
     #[test]
     fn tool_schemas_are_strict() {
         let p = &Prompts::default();
-        let case = |on: bool| Case { screens: on, small: on, parts: false, ask_first: on, elevated: false, whole: false };
+        let case = |on: bool| Case { screens: on, small: on, parts: false, film: true, ask_first: on, elevated: false, whole: false, ..Case::default() };
         let names = |on| tools(p, case(on)).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert!(!names(false).contains(&"switch_display".into()), "nothing to switch with one display");
         assert!(!names(false).contains(&"ask_confirm".into()), "switched off by the user");
@@ -756,8 +824,8 @@ mod tests {
             assert!(names(false).contains(&n.into()), "{n}");
         }
         let quick = |m, r| quick_tools(p, m, r).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(quick(false, false), ["open_app", "wait"], "nothing to wipe and nothing to repeat");
-        assert_eq!(quick(true, true), ["open_app", "erase", "show_again", "wait"]);
+        assert_eq!(quick(false, false), ["open_app", "hotkey", "wait"], "nothing to wipe and nothing to repeat");
+        assert_eq!(quick(true, true), ["open_app", "hotkey", "erase", "show_again", "wait"]);
         fn described(v: &Value) {
             match v {
                 Value::Object(o) => {

@@ -33,10 +33,15 @@ const APPEARS: Duration = Duration::from_millis(if cfg!(test) { 800 } else { 500
 
 /// Something is dragged at so many pixels a second, or programs miss where it went, and no way takes less or more than this.
 const DRAGGING: f64 = 2200.0;
+/// The same for somebody who wants to watch.
+const DRAGGING_SLOWLY: f64 = 900.0;
 const DRAG: [f64; 2] = [0.12, 3.0];
 /// A button is down for so long before it is moved, and has come to rest for so long before it is let go.
 const TAKE: Duration = Duration::from_millis(60);
 const DROP: Duration = Duration::from_millis(80);
+/// The pen rests so long where a line turns sharply: a program that is slow to paint only asks now and then where the pointer is, and
+/// would cut the corner off.
+const CORNER: Duration = Duration::from_millis(25);
 /// How often what is held down is looked after.
 const BEAT: Duration = Duration::from_millis(10);
 /// Nobody holds anything for so long without a further step: something has gone wrong.
@@ -110,6 +115,9 @@ impl Next {
     const PAUSE: u8 = 3;
     const WAIT: u8 = 4;
     const NONE_COMES: u8 = 5;
+    /// Besides, for a line that is being drawn: the pointer only moves on, or a mouse button goes down.
+    const MOVES: u8 = 16;
+    const GRABS: u8 = 32;
 
     /// `again`: at a place that was pressed before in this answer.
     pub fn set(&self, a: Option<&Action>, again: bool) {
@@ -119,7 +127,12 @@ impl Next {
             a if a.point().is_some() && !again => Self::POINTER,
             _ => Self::KEYS,
         });
-        self.0.store(v, Ordering::Relaxed);
+        let more = match a {
+            Some(Action::Move { .. }) => Self::MOVES,
+            Some(Action::Hold { keys }) if keys.trim().starts_with("mouse_") => Self::GRABS,
+            _ => 0,
+        };
+        self.0.store(v | more, Ordering::Relaxed);
     }
     /// The answer is complete, and the step being done is its last one.
     pub fn none_comes(&self) {
@@ -129,7 +142,10 @@ impl Next {
         self.0.load(Ordering::Relaxed) == Self::NONE_COMES
     }
     fn get(&self) -> u8 {
-        Some(self.0.load(Ordering::Relaxed)).filter(|&v| v != Self::NONE_COMES).unwrap_or(0)
+        Some(self.0.load(Ordering::Relaxed) & !(Self::MOVES | Self::GRABS)).filter(|&v| v != Self::NONE_COMES).unwrap_or(0)
+    }
+    fn is(&self, what: u8) -> bool {
+        self.0.load(Ordering::Relaxed) & what != 0
     }
 }
 
@@ -169,6 +185,12 @@ pub struct Grip {
     button: Option<Button>,
     /// Where the user's own pointer was when the button went down.
     home: Point,
+    /// How often it was moved since then. Something carried from one place to another is moved once, a line that is drawn again and again.
+    moves: u32,
+    /// Which way it went the last time.
+    way: (f64, f64),
+    /// The last thing done with a button was such a line, and since then the pointer has at most been moved.
+    drew: bool,
     /// The end of the newest step.
     used: Option<Instant>,
     repeats: Option<(u16, Instant)>,
@@ -210,6 +232,8 @@ pub struct Executor {
     pub store: Arc<FrameStore>,
     pub speed: Speed,
     pub settle: Settle,
+    /// The least time for a piece of a line that is being drawn.
+    pub stroke: Duration,
     /// Bumped by anything that invalidates what is being done; every loop here watches it.
     pub generation: Arc<AtomicU64>,
     /// Combinations the model must never press: our own hotkeys.
@@ -305,6 +329,7 @@ impl Executor {
                         self.drop_everything(BROKEN_OFF, &on);
                     }
                     self.grip.gen_ = gen_;
+                    self.grip.drew &= follows && matches!(action, Action::Move { .. });
                     let kind = match self.act(gen_, &action, &basis, &mut started) {
                         Ok(changed) => Kind::Done { changed },
                         Err(k) => k,
@@ -425,21 +450,44 @@ impl Executor {
         self.grip.home = self.lease.home().unwrap_or_default();
         self.last_press = Instant::now();
         self.tip.press();
-        self.grip.button = Some(b);
+        (self.grip.button, self.grip.moves, self.grip.way) = (Some(b), 0, (0.0, 0.0));
         Self::sent(self.body.button(b, true))?;
         self.pass(gen_, Instant::now() + TAKE)
+    }
+
+    /// In the middle of a line: this is not the first piece of it, and one more comes.
+    fn drawing(&self) -> bool {
+        self.speed != Speed::Deliberate && self.grip.button.is_some() && self.grip.moves > 1 && self.next.is(Next::MOVES)
+    }
+
+    /// The step just done and the next one belong to a drawing: nobody has to look what the screen makes of it in between.
+    fn draws_on(&self, a: &Action) -> bool {
+        match a {
+            Action::Move { .. } => self.drawing() || self.grip.drew && self.next.is(Next::GRABS),
+            Action::Release => self.grip.drew && self.next.is(Next::MOVES),
+            _ => false,
+        }
     }
 
     /// Move with a button down: the real pointer goes all the way.
     fn carry(&mut self, gen_: u64, to: Point) -> Result<(), Kind> {
         let from = self.tip.last().unwrap_or(to);
         let (dx, dy) = ((to.0 - from.0) as f64, (to.1 - from.1) as f64);
-        let dur = Duration::from_secs_f64((dx.hypot(dy) / DRAGGING).clamp(DRAG[0], DRAG[1]));
+        // a curve is made of many short pieces, and the pen neither slows down nor stops where they meet
+        let line = self.drawing();
+        let least = if line { self.stroke.as_secs_f64().min(DRAG[0]) } else { DRAG[0] };
+        let pace = if self.speed == Speed::Deliberate { DRAGGING_SLOWLY } else { DRAGGING };
+        let dur = Duration::from_secs_f64((dx.hypot(dy) / pace).clamp(least, DRAG[1]));
+        let (ox, oy) = std::mem::replace(&mut self.grip.way, (dx, dy));
+        // by more than 45 degrees
+        if self.speed != Speed::Deliberate && dx * ox + dy * oy < 0.7 * dx.hypot(dy) * ox.hypot(oy) {
+            self.pass(gen_, Instant::now() + CORNER)?;
+        }
         let (t0, n) = (Instant::now(), (dur.as_millis() / 7).max(2) as u32);
         for i in 1..=n {
             self.pass(gen_, t0 + dur * i / n)?;
             let t = i as f64 / n as f64;
-            let s = t * t * (3.0 - 2.0 * t);
+            let s = if line { t } else { t * t * (3.0 - 2.0 * t) };
             let p = if i == n { to } else { ((from.0 as f64 + dx * s).round() as i32, (from.1 as f64 + dy * s).round() as i32) };
             self.tip.at(p.0, p.1);
             if !self.practice {
@@ -679,16 +727,23 @@ impl Executor {
                 }
                 let changed = self.enter_and_wait(gen_, started)?;
                 // the start menu is gone long before a slow program is there; until then the keys would go to the window from before
-                if !matches!(self.next.get(), 0 | Next::POINTER | Next::WAIT) && !self.practice {
+                if !self.practice {
+                    let needs_focus = !matches!(self.next.get(), 0 | Next::POINTER | Next::WAIT);
+                    let wait = if needs_focus { APPEARS } else { Duration::from_millis(650) };
                     let t0 = Instant::now();
                     while self.body.start_menu_open() || self.body.foreground() == front {
-                        if t0.elapsed() > APPEARS {
-                            return Err(Kind::Failed(NOT_IN_FRONT));
+                        if t0.elapsed() > wait {
+                            if needs_focus {
+                                return Err(Kind::Failed(NOT_IN_FRONT));
+                            }
+                            break;
                         }
                         self.live(gen_)?;
                         nap(20);
                     }
-                    self.store.settle(self.last_press, self.settle, || self.generation.load(Ordering::Relaxed) != gen_);
+                    if self.body.foreground() != front {
+                        self.store.settle(self.last_press, self.settle, || self.generation.load(Ordering::Relaxed) != gen_);
+                    }
                 }
                 Ok(changed)
             }
@@ -727,7 +782,7 @@ impl Executor {
         if next() != 0 && !gone() {
             self.hurried = true;
             // a target that was on the picture already can be pressed at once; the keyboard needs the focus in its place first
-            if next() == Next::KEYS || a.point().is_none() {
+            if (next() == Next::KEYS || a.point().is_none()) && !self.draws_on(a) {
                 let s = self.before_keys(a);
                 opens = matches!(a, Action::Hotkey { keys } if has_win(keys));
                 moved = self.store.settle(self.last_press, s, gone);
@@ -785,6 +840,7 @@ impl Executor {
                 return Err(Kind::Failed(BUTTON_DOWN));
             }
             *started = Some(Instant::now());
+            self.grip.moves += 1;
             self.carry(gen_, to)?;
             return self.pointer_step(gen_, a);
         }
@@ -821,6 +877,7 @@ impl Executor {
             Action::Release => {
                 if self.grip.button.is_some() {
                     self.pass(gen_, Instant::now() + DROP)?;
+                    self.grip.drew = self.speed != Speed::Deliberate && self.grip.moves > 1;
                 }
                 self.last_press = Instant::now();
                 self.let_go();
@@ -864,7 +921,10 @@ impl Executor {
             }
             _ => {}
         }
-        nap(STAY);
+        // the pointer stays where it is anyway while a line goes on
+        if !self.drawing() {
+            nap(STAY);
+        }
         Ok(())
     }
 
@@ -1032,6 +1092,7 @@ mod tests {
             store: store.clone(),
             speed,
             settle: Settle { first: ms(30), quiet: ms(20), max: ms(100) },
+            stroke: ms(60),
             generation: gen_.clone(),
             reserved: vec![Combo::parse("ctrl+alt+shift+enter").unwrap()],
             aimed: None,

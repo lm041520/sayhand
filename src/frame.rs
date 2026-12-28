@@ -1,4 +1,5 @@
 //! The latest picture of the screen, plus "did it change / has it settled" tests. Nothing here leaves the machine.
+use crate::replay::{Look, Replay};
 use anyhow::Result;
 use fast_image_resize::{PixelType, ResizeOptions, Resizer, images::Image, images::ImageRef};
 use std::collections::VecDeque;
@@ -11,7 +12,7 @@ pub const FULL: u32 = 1080;
 const SCREEN_CHANGED: f64 = 0.0005;
 const REGION_CHANGED: f64 = 0.15;
 /// Side of the squares in which motion is tracked.
-const TILE: usize = 64;
+pub const TILE: usize = 64;
 /// How far back the store remembers what moved.
 const MEMORY: Duration = Duration::from_secs(10);
 /// How long to look at a display that just came into view before calling the screen settled.
@@ -118,7 +119,7 @@ impl Ours {
     }
 }
 
-fn differs(p: &[u8; 4], q: &[u8; 4]) -> bool {
+pub fn differs(p: &[u8; 4], q: &[u8; 4]) -> bool {
     p[0].abs_diff(q[0]) > 24 || p[1].abs_diff(q[1]) > 24 || p[2].abs_diff(q[2]) > 24
 }
 
@@ -127,6 +128,17 @@ pub fn encode(px: &[u8], (w, h): (u32, u32), quality: u8) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(400_000);
     jpeg_encoder::Encoder::new(&mut out, quality).encode(px, w as u16, h as u16, jpeg_encoder::ColorType::Bgra)?;
     Ok(out)
+}
+
+/// The same picture in another size.
+pub fn resized(px: &[u8], from: (u32, u32), to: (u32, u32)) -> Result<std::borrow::Cow<'_, [u8]>> {
+    if from == to {
+        return Ok(px.into());
+    }
+    let src = ImageRef::new(from.0, from.1, px, PixelType::U8x4)?;
+    let mut dst = Image::new(to.0, to.1, PixelType::U8x4);
+    Resizer::new().resize(&src, &mut dst, &ResizeOptions::new().use_alpha(false))?;
+    Ok(dst.into_vec().into())
 }
 
 impl Frame {
@@ -318,12 +330,14 @@ struct Inner {
 pub struct FrameStore {
     inner: Mutex<Inner>,
     ours: Mutex<Ours>,
+    /// What places looked like during the last seconds, if anybody wants to know. Always locked before `inner`.
+    replay: Mutex<Option<Replay>>,
     cv: Condvar,
 }
 
 impl Default for FrameStore {
     fn default() -> Self {
-        Self { inner: Mutex::new(Inner { frame: None, history: VecDeque::new() }), ours: Mutex::default(), cv: Condvar::new() }
+        Self { inner: Mutex::new(Inner { frame: None, history: VecDeque::new() }), ours: Mutex::default(), replay: Mutex::default(), cv: Condvar::new() }
     }
 }
 
@@ -400,6 +414,17 @@ fn restless_since(history: &VecDeque<(Instant, Moved)>, since: Instant, now: Ins
 }
 
 impl Inner {
+    /// Squares that moved all the time just before this moment, as a video does. Messages that follow each other quickly do not.
+    fn streaming(&self, at: Instant) -> Vec<bool> {
+        const OFTEN: usize = 8;
+        let mut times: Vec<usize> = vec![];
+        for m in self.history.iter().filter(|(t, _)| *t <= at && at - *t <= Duration::from_millis(800)).filter_map(|(_, m)| m.as_ref()) {
+            times.resize(m.len().max(times.len()), 0);
+            times.iter_mut().zip(m).for_each(|(n, &m)| *n += (m > 0) as usize);
+        }
+        times.into_iter().map(|n| n >= OFTEN).collect()
+    }
+
     fn calm(&self, at: Instant) -> Calm {
         let Some(f) = &self.frame else { return Calm { restless: vec![], threshold: 0, blind: false } };
         let (tw, th) = f.tiles();
@@ -486,6 +511,29 @@ impl FrameStore {
         after.diff(before, r, mask.as_ref()) > 0.02
     }
 
+    /// From now on it is remembered what every place looks like.
+    pub fn film(&self) {
+        self.replay.lock().unwrap().get_or_insert_default();
+    }
+
+    /// How a part of the screen has looked since then: the newest picture, and the looks, oldest first. None: nobody films.
+    pub fn looks(&self, area: impl Fn(&Frame) -> [u32; 4], since: Instant) -> Option<Vec<Look>> {
+        let r = self.replay.lock().unwrap();
+        let f = self.latest()?;
+        Some(r.as_ref()?.looks(&f, area(&f), since, Instant::now()))
+    }
+
+    /// Where in this part of the screen something came and went since then, see `Replay::passing`, and since when that is known.
+    pub fn passing(&self, area: [u32; 4], since: Instant, all: bool) -> Option<(Vec<[u32; 4]>, Instant)> {
+        let streams = {
+            let i = self.inner.lock().unwrap();
+            [i.streaming(since), i.streaming(Instant::now())]
+        };
+        let r = self.replay.lock().unwrap();
+        let (r, f) = (r.as_ref()?, self.latest()?);
+        Some((r.passing(&f, area, since, all, |k| streams.iter().any(|s| s.get(k) == Some(&true))), r.reaches(since)))
+    }
+
     pub fn push(&self, f: Frame) {
         let old = self.latest();
         let moved = old.as_ref().map(|o| self.tile_diff(o, &f));
@@ -494,8 +542,16 @@ impl FrameStore {
             _ => true,
         };
         let now = Instant::now();
+        // held until the new picture is in its place, so that the two always belong together
+        let mut replay = self.replay.lock().unwrap();
+        match (replay.as_mut(), &old, &moved) {
+            (Some(r), Some(o), Some(Some(t))) if t.iter().any(|&n| n > 0) => r.note(o, t.iter().enumerate().filter(|(_, n)| **n > 0).map(|(k, _)| k), now),
+            (Some(r), _, Some(None)) => r.clear(now),
+            _ => {}
+        }
         let mut i = self.inner.lock().unwrap();
         i.frame = Some(Arc::new(f));
+        drop(replay);
         match moved {
             Some(Some(t)) if t.iter().all(|&n| n == 0) => {}
             Some(m) => i.history.push_back((now, m)),

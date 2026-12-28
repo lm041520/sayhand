@@ -26,11 +26,13 @@ mod level_meter;
 mod listener;
 mod live_rtc;
 mod log;
+mod memory;
 mod overlay;
 mod phrases;
 mod pointer_lease;
 mod prompts;
 mod reasoning;
+mod replay;
 mod sim;
 mod track;
 mod transcriber;
@@ -348,7 +350,19 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
         config::Api::DeepSeek => conversation::Line::telling_all(&responses, auth.clone(), log.clone(), http.clone()),
     });
     let elevated = input::we_are_elevated() && sim.is_none();
-    let case = prompts::Case { screens, small: cfg.provider.small_height > 0, parts: cfg.provider.api == config::Api::DeepSeek, ask_first: cfg.session.ask_first, elevated, whole: whole && !desktop };
+    let memory = sim.is_none().then(|| memory::Memory::usual(cfg.memory.keep_days)).flatten();
+    let case = prompts::Case {
+        screens,
+        small: cfg.provider.small_height > 0,
+        parts: cfg.provider.api == config::Api::DeepSeek,
+        twice: cfg.provider.second_look,
+        film: cfg.model.film,
+        memory: memory.is_some(),
+        records: memory.as_ref().is_some_and(|m| m.records()),
+        ask_first: cfg.session.ask_first,
+        elevated,
+        whole: whole && !desktop,
+    };
     let vision = Arc::new(vision::Vision { http, auth, provider: cfg.provider.clone(), quality: cfg.screen.jpeg_quality, prompts: Arc::new(prompts), case, line });
     let generation = Arc::new(AtomicU64::new(1));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -397,6 +411,7 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
         store: store.clone(),
         speed: cfg.mouse.speed,
         settle: frame::Settle { first: ms(cfg.screen.first_change_ms), quiet: ms(cfg.screen.quiet_ms), max: ms(cfg.screen.max_settle_ms) },
+        stroke: ms(cfg.mouse.stroke_ms),
         generation: generation.clone(),
         reserved: [&toggle, &confirm].into_iter().chain(&talk).cloned().collect(),
         aimed: None,
@@ -482,7 +497,7 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
     let _terminal = (whole && !desktop).then(|| console_input::start(move |t| drop(typing.send(Ev::Typed(t)))));
     let number = generation.clone();
     // the job channel closes at the end, whatever that is; the executor releases every key before its thread ends
-    executor::until_let_go(Agent::new(Parts { cfg, view, log, ledger, vision, store, pages, generation, next, tip, jobs, tx, ink, opts, hearing }).run(rx), number, executor).await;
+    executor::until_let_go(Agent::new(Parts { cfg, view, log, ledger, vision, store, pages, generation, next, tip, jobs, tx, ink, opts, hearing, memory }).run(rx), number, executor).await;
     Ok(())
 }
 
@@ -549,7 +564,18 @@ async fn main() -> Result<()> {
             }
         }
         "prompt" => {
-            let case = prompts::Case { screens: displays::list().len() > 1, small: cfg.provider.small_height > 0, parts: cfg.provider.api == config::Api::DeepSeek, ask_first: cfg.session.ask_first, elevated: input::we_are_elevated(), whole: cfg.duplex().is_none() };
+            let case = prompts::Case {
+                screens: displays::list().len() > 1,
+                small: cfg.provider.small_height > 0,
+                parts: cfg.provider.api == config::Api::DeepSeek,
+                twice: cfg.provider.second_look,
+                film: cfg.model.film,
+                memory: true,
+                records: cfg.memory.keep_days > 0,
+                ask_first: cfg.session.ask_first,
+                elevated: input::we_are_elevated(),
+                whole: cfg.duplex().is_none(),
+            };
             println!("{:#}", vision::fixed_part(&prompts, case));
             Ok(())
         }

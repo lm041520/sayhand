@@ -1,50 +1,99 @@
 const $=s=>document.querySelector(s),c=$('canvas'),ctx=c.getContext('2d')
-let live=false,listening=false,level=0,seq=0,stream,ac,timer,pass=false,lastDraw=0
+let live=false,listening=false,working=false,level=0,seq=0,stream,ac,timer,pass=false,lastDraw=0
 
-// Cache gradients once instead of allocating 5 gradients every frame.
+// Multi-layer luminous aurora gradients cached once for smooth 60fps rendering.
+const baseGrad=ctx.createRadialGradient(-24,-34,6,0,0,86)
+;[
+  [0,'#ffffff'],
+  [.26,'#d8f6ff'],
+  [.58,'#69b8ff'],
+  [.84,'#6b66f6'],
+  [1,'#a76cf9']
+].forEach(([s,col])=>baseGrad.addColorStop(s,col))
+
 const waveGrads=[
-  ['#21c7ffab','#9675ffbb'],
-  ['#4d7dff92','#4834e9cc'],
-  ['#b3ffffee','#edb9ff99'],
-  ['#ffffff40','#ffffffee']
+  ['#22d3eecc','#6366f1cc'],
+  ['#38bdf8b8','#8b5cf6d4'],
+  ['#a5f3fce6','#e879f9a8'],
+  ['#ffffff52','#ffffffeb']
 ].map(([a,b])=>{
-  const g=ctx.createLinearGradient(-45,0,45,45)
+  const g=ctx.createLinearGradient(-56,-12,56,54)
   g.addColorStop(0,a);g.addColorStop(1,b)
   return g
 })
-const baseGrad=ctx.createRadialGradient(-20,-35,3,0,0,76)
-;['#fff','#d3f5ff','#77c4ff','#8381f9','#f8eaff'].forEach((x,i)=>baseGrad.addColorStop([0,.42,.7,.94,1][i],x))
+
+const glassTop=ctx.createRadialGradient(-28,-42,4,-20,-34,62)
+glassTop.addColorStop(0,'rgba(255,255,255,0.82)')
+glassTop.addColorStop(.48,'rgba(255,255,255,0.22)')
+glassTop.addColorStop(1,'rgba(255,255,255,0)')
+
+const rimGrad=ctx.createLinearGradient(-72,-72,72,72)
+rimGrad.addColorStop(0,'rgba(255,255,255,0.92)')
+rimGrad.addColorStop(.5,'rgba(176,204,255,0.35)')
+rimGrad.addColorStop(1,'rgba(128,104,248,0.42)')
 
 function paint(time){
   requestAnimationFrame(paint)
-  // Adaptive cadence: ~20fps calm breathing when idle, full display refresh when active.
-  const activeMode=live||listening||level>0.015
+  const activeMode=live||listening||working||level>0.015
   if(!activeMode && time-lastDraw<48)return
   lastDraw=time
-  const a=time*.001, r=70+level*8
-  ctx.clearRect(0,0,168,168);ctx.save();ctx.translate(84,84)
+  const a=time*.001, r=78+level*7
+  ctx.clearRect(0,0,180,180)
+  ctx.save()
+  ctx.translate(90,90)
+
+  // Soft outer energy halo when voice or model is active
+  if(working||level>0.02){
+    const haloR=82+Math.sin(a*3.6)*3+level*6
+    const halo=ctx.createRadialGradient(0,0,62,0,0,haloR+8)
+    halo.addColorStop(0,working?'rgba(116,96,246,0.35)':'rgba(56,189,248,0.3)')
+    halo.addColorStop(1,'rgba(116,96,246,0)')
+    ctx.beginPath();ctx.arc(0,0,haloR+8,0,6.2832)
+    ctx.fillStyle=halo;ctx.fill()
+  }
+
+  // Main clipped sphere
   ctx.beginPath();ctx.arc(0,0,r,0,6.2832)
   ctx.fillStyle=baseGrad;ctx.fill();ctx.clip()
-  ctx.rotate(.25*Math.sin(a*.7)-.35)
-  const speed=listening?3.2:(live?2.2:1)
-  const amp=16+level*19
+
+  // Flowing iridescent liquid silk waves
+  ctx.save()
+  ctx.rotate(.28*Math.sin(a*.65)-.32)
+  const speed=working?3.6:(listening?2.8:(live?2.0:.95))
+  const amp=15+level*21+(working?4:0)
   for(let j=0;j<4;j++){
-    ctx.beginPath();ctx.moveTo(-90,90)
-    const phase=a*speed+j*1.6, base=14*j-22
-    for(let x=-90;x<=90;x+=4)ctx.lineTo(x,base+amp*Math.sin(.044*x+phase)+8*Math.cos(.07*x-a))
-    ctx.lineTo(90,90)
-    ctx.fillStyle=waveGrads[j];ctx.fill();ctx.strokeStyle='#ffffff68';ctx.stroke()
+    ctx.beginPath();ctx.moveTo(-98,98)
+    const phase=a*speed+j*1.55, base=15*j-24
+    for(let x=-98;x<=98;x+=4){
+      const y=base+amp*Math.sin(.042*x+phase)+7*Math.cos(.068*x-a*1.2+j)
+      ctx.lineTo(x,y)
+    }
+    ctx.lineTo(98,98)
+    ctx.fillStyle=waveGrads[j];ctx.fill()
+    ctx.strokeStyle=j===3?'rgba(255,255,255,0.72)':'rgba(255,255,255,0.34)'
+    ctx.lineWidth=j===3?1.6:1
+    ctx.stroke()
   }
   ctx.restore()
-  level*=.93
+
+  // Crisp top-left crystal specular highlight & inner rim
+  ctx.fillStyle=glassTop
+  ctx.fillRect(-90,-90,180,180)
+  ctx.beginPath();ctx.ellipse(-25,-42,22,10,-.58,0,6.2832)
+  ctx.fillStyle='rgba(255,255,255,0.52)';ctx.fill()
+  ctx.beginPath();ctx.arc(0,0,r-1.5,0,6.2832)
+  ctx.strokeStyle=rimGrad;ctx.lineWidth=3;ctx.stroke()
+
+  ctx.restore()
+  level*=.92
 }
 requestAnimationFrame(paint)
 
-const pill=$('main')
-let dragId=null,sx=0,sy=0,moved=false,onCanvas=false
+const pill=$('main'),orbWrap=$('.orb-wrap')
+let dragId=null,sx=0,sy=0,moved=false,onOrb=false
 pill.onpointerdown=e=>{
   if(e.button!==0||e.target.closest('button'))return
-  dragId=e.pointerId;sx=e.screenX;sy=e.screenY;moved=false;onCanvas=e.target===c
+  dragId=e.pointerId;sx=e.screenX;sy=e.screenY;moved=false;onOrb=!!e.target.closest('.orb-wrap')
   pill.setPointerCapture(dragId)
   setPass(false)
   desk.action('dragStart')
@@ -59,9 +108,9 @@ pill.onpointermove=e=>{
 }
 function endDrag(e){
   if(e.pointerId!==dragId)return
-  const toggle=!moved&&e.type==='pointerup'&&onCanvas
+  const toggle=!moved&&e.type==='pointerup'&&onOrb
   if(pill.hasPointerCapture(dragId))pill.releasePointerCapture(dragId)
-  dragId=null;moved=false;onCanvas=false
+  dragId=null;moved=false;onOrb=false
   pill.classList.remove('dragging')
   desk.action('dragEnd')
   if(toggle)pill.classList.toggle('fold')
@@ -78,33 +127,33 @@ function setPass(p){
 }
 document.onmousemove=e=>setPass(!e.target.closest('main'))
 
-const flow=$('#flow'),fTask=$('#fTask'),fStep=$('#fStep'),fFast=$('#fFast'),fTag=$('#fTag')
-const fPrev=$('#fPrev'),fPrevText=$('#fPrev span'),fMark=$('#fMark'),fCurr=$('#fCurr'),fNote=$('#fNote')
+const flow=$('#flow'),fTask=$('#fTask'),fFast=$('#fFast'),fTag=$('#fTag')
+const fMark=$('#fMark'),fCurr=$('#fCurr')
 let lastProg=null
+
+function setWorking(on){
+  working=!!on
+  pill.classList.toggle('active-work',working)
+}
 
 function hideFlow(){
   clearTimeout(timer)
   lastProg=null
+  setWorking(false)
   flow.className='hidden'
 }
 
-function renderFlow({stage='hint',task='',step=0,tag='',fast=false,prev='',detail='',note='',mark='▸',autoHide=0}){
+function renderFlow({stage='hint',task='',tag='',fast=false,detail='',mark='▸',autoHide=0}){
   clearTimeout(timer)
   if(!detail&&!task){hideFlow();return}
   flow.className='stage-'+stage
   fTask.textContent=task||'Sayhand'
-  fStep.hidden=!(step>0)
-  if(step>0)fStep.textContent=`第 ${step} 步`
   fFast.hidden=!fast
   fTag.hidden=!tag
   if(tag)fTag.textContent=tag
-  const showPrev=!!(prev&&prev!==detail)
-  fPrev.hidden=!showPrev
-  if(showPrev)fPrevText.textContent='上一步 · '+prev
   fMark.textContent=mark
   fCurr.textContent=detail||task
-  fNote.hidden=!note
-  if(note)fNote.textContent='清单 · '+note
+  setWorking(['thinking','planning','acting','waiting'].includes(stage))
   if(autoHide>0)timer=setTimeout(hideFlow,autoHide)
 }
 
@@ -114,23 +163,20 @@ function showProgress(p){
   const stageMeta={
     thinking:['思考中',p.secs>0?`思考 ${p.secs}s`:'分析画面','◈',0],
     planning:['规划中','深度规划','◈',0],
-    acting:['执行中','','▸',0],
+    acting:['执行中','执行中','▸',0],
     waiting:['等待中','等待画面','⋯',0],
     confirm:['需要确认','请说“确认”或“取消”','!',0],
-    done:['已完成','完成','✓',4800],
-    paused:['已暂停','人工接管','‖',6000],
-    error:['提醒','','!',8000]
-  }[p.stage]||['进行中','','▸',5000]
+    done:['已完成','完成','✓',3600],
+    paused:['已暂停','已暂停','‖',5000],
+    error:['提醒','异常','!',7500]
+  }[p.stage]||['进行中','','▸',4500]
   const title=p.task?`◆ ${p.task}`:stageMeta[0]
   renderFlow({
     stage:p.stage,
     task:title,
-    step:Number(p.step)||0,
     tag:stageMeta[1],
     fast:!!p.fast,
-    prev:p.prev||'',
     detail:p.detail||stageMeta[0],
-    note:p.note||'',
     mark:stageMeta[2],
     autoHide:stageMeta[3]
   })
@@ -138,18 +184,18 @@ function showProgress(p){
 
 function caption(t,cls='hint'){
   if(!t){hideFlow();return}
-  // Keep structured task header/step/plan intact when plain stdout step lines arrive alongside @progress.
+  // Keep structured live status intact when plain stdout lines arrive alongside @progress.
   if(cls==='step'&&lastProg&&!['idle','done'].includes(lastProg.stage)){
     if(/^(→|◆|…|✓)/.test(t))return
   }
   const meta={
-    partial:['正在聆听…','实时识别','“',4500],
-    final:['已收到指令','识别完成','“',6000],
-    step:['执行动态','',t.startsWith('✓')?'✓':'▸',5200],
-    done:['任务完成','完成','✓',4800],
-    alert:['需要留意','提醒','!',8500],
-    hint:['Sayhand','','•',4500]
-  }[cls]||['Sayhand','','•',4800]
+    partial:['正在聆听…','实时识别','“',4000],
+    final:['已收到指令','识别完成','“',5200],
+    step:['执行动态','',t.startsWith('✓')?'✓':'▸',4500],
+    done:['任务完成','完成','✓',3600],
+    alert:['需要留意','提醒','!',8000],
+    hint:['Sayhand','','•',4000]
+  }[cls]||['Sayhand','','•',4000]
   renderFlow({
     stage:cls,
     task:meta[0],
@@ -160,7 +206,7 @@ function caption(t,cls='hint'){
   })
 }
 
-function release(){seq++;listening=false;$('main').classList.remove('listening');stream?.getTracks().forEach(t=>t.stop());ac?.close();ac=null;stream=null}
+function release(){seq++;listening=false;setWorking(false);pill.classList.remove('listening');stream?.getTracks().forEach(t=>t.stop());ac?.close();ac=null;stream=null}
 async function listen(opts){
   const mic=typeof opts==='string'?opts:(opts?.mic||'')
   const gate=typeof opts==='object'?Number(opts?.gate)||0:0
@@ -184,7 +230,7 @@ async function listen(opts){
     await ac.resume()
     if(seq===id){
       listening=true
-      $('main').classList.add('listening')
+      pill.classList.add('listening')
       $('#dot').className='on'
       $('#label span').textContent='正在监听'
       caption('已启用真实控制 · 连按两次 Esc 停止任务','hint')

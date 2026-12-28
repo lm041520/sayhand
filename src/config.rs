@@ -33,8 +33,9 @@ pub enum Speed {
 
 section!(Hotkeys { toggle: String = "ctrl+alt+shift+f9".into(), confirm: String = "ctrl+alt+shift+enter".into(), talk: String = "f8".into() });
 section!(Audio { microphone: String = String::new() });
-section!(Mouse { size: u32 = 20, rest_s: f64 = 4.0, speed: Speed = Speed::Balanced, still_ms: u64 = 50, patience_ms: u64 = 2000 });
-section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500 });
+section!(Mouse { size: u32 = 20, rest_s: f64 = 4.0, speed: Speed = Speed::Balanced, still_ms: u64 = 50, patience_ms: u64 = 2000, stroke_ms: u64 = 60 });
+section!(MemoryCfg { keep_days: u32 = 7 });
+section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500 });
 
 // USD per 1M tokens of a model the program does not know; all 0: its own table counts.
 section!(Price { input: f64 = 0.0, cached: f64 = 0.0, written: f64 = 0.0, output: f64 = 0.0 });
@@ -83,6 +84,8 @@ lines!(ProviderLines {
     small_height: u32,
     halves: bool,
     show_press: bool,
+    second_look: bool,
+    plain_after_ms: u64,
     keep_tokens: u64,
     url: String,
     key_env: String,
@@ -107,6 +110,10 @@ pub struct Provider {
     pub halves: bool,
     /// After a click that changed nothing on the screen, the place goes along with the next picture, enlarged.
     pub show_press: bool,
+    /// Before clicking a small/narrow target (DeepSeek), take an enlarged crop and vote for exact coordinates.
+    pub second_look: bool,
+    /// If a thinking DeepSeek request produces no action within this many ms, race a non-thinking request against it (0: off).
+    pub plain_after_ms: u64,
     pub keep_tokens: u64,
     pub url: String,
     /// The environment variable the key is in.
@@ -129,11 +136,11 @@ impl Provider {
         let s = String::from;
         match api {
             Api::OpenAi => Self {
-                name: s(OPENAI), api, auth: AuthMode::ApiKey, model: s("gpt-6.1-terra"), effort: s("none"), think: s("medium"), tier: s("fast"), small_height: 600, halves: false, show_press: false, keep_tokens: 32_000,
+                name: s(OPENAI), api, auth: AuthMode::ApiKey, model: s("gpt-6.1-terra"), effort: s("none"), think: s("medium"), tier: s("fast"), small_height: 720, halves: false, show_press: false, second_look: false, plain_after_ms: 0, keep_tokens: 20_000,
                 url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: s("gpt-live-1.2"), transcribe: s(OPENAI), price: Price::default(),
             },
             Api::DeepSeek => Self {
-                name: s(DEEPSEEK), api, auth: AuthMode::ApiKey, model: s("deepseek-flash"), effort: s("low"), think: s("high"), tier: String::new(), small_height: 0, halves: false, show_press: true, keep_tokens: 18_000,
+                name: s(DEEPSEEK), api, auth: AuthMode::ApiKey, model: s("deepseek-flash"), effort: s("low"), think: s("high"), tier: String::new(), small_height: 720, halves: false, show_press: true, second_look: true, plain_after_ms: 3500, keep_tokens: 44_000,
                 url: s("https://api.deepseek.com"), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(),
             },
         }
@@ -197,12 +204,13 @@ impl Budget {
     }
 }
 section!(Screen { stop_button: bool = true, fps: u32 = 30, jpeg_quality: u8 = 85, quiet_ms: u64 = 150, first_change_ms: u64 = 350, max_settle_ms: u64 = 1500 });
-section!(Session { ask_first: bool = true, away_s: u64 = 1800, task_clear_s: u64 = 45, wait_screen_s: u64 = 600, check_steps: usize = 40 });
+section!(Session { ask_first: bool = true, go_on_s: f64 = 3.0, away_s: u64 = 1800, task_clear_s: u64 = 45, wait_screen_s: u64 = 600, check_steps: usize = 40 });
 section!(Log { dir: String = "logs".into(), text: bool = false, keep_days: u64 = 14, max_total_mb: u64 = 200 });
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub memory: MemoryCfg,
     pub hotkeys: Hotkeys,
     pub audio: Audio,
     pub mouse: Mouse,
@@ -235,6 +243,22 @@ impl Config {
     /// The key in this variable.
     pub fn key(&self, name: &str) -> Result<Key> {
         Key::load(name, &self.env_file)
+    }
+
+    /// Upstream v0.2.0 finding: on OpenAI single-lane WS, running a separate text-only `quick` or concurrent requests slows down first action and hurts cache.
+    pub fn use_quick(&self) -> bool {
+        if self.provider.api == Api::OpenAi && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            return false;
+        }
+        self.model.quick
+    }
+
+    /// Effective concurrent vision flight limit (1 for OpenAI desktop single-lane WS).
+    pub fn max_parallel(&self) -> usize {
+        if self.provider.api == Api::OpenAi && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
+            return 1;
+        }
+        self.model.max_parallel
     }
 
     /// `provider`, `auth`: what the command line says, whatever is in the file.
@@ -288,6 +312,8 @@ impl Config {
             small_height: l.small_height.unwrap_or(base.small_height),
             halves: l.halves.unwrap_or(base.halves),
             show_press: l.show_press.unwrap_or(base.show_press),
+            second_look: l.second_look.unwrap_or(base.second_look),
+            plain_after_ms: l.plain_after_ms.unwrap_or(base.plain_after_ms),
             keep_tokens: l.keep_tokens.unwrap_or(base.keep_tokens),
             url: l.url.unwrap_or(base.url),
             key_env: l.key_env.unwrap_or(base.key_env),

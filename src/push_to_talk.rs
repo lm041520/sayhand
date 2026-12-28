@@ -322,6 +322,17 @@ impl Agent {
             self.unname();
         }
         self.stand_still();
+        // Archive a previously completed task before starting an unrelated new command so Working Memory stays clean
+        // and 7-day local records flush promptly, while keeping `self.head` intact for 94%+ prompt cache hits.
+        let continuing = ["继续", "刚才", "再", "还有", "不对", "改", "换"].iter().any(|w| words.contains(w));
+        if self.task.finished.is_some() && !answers && !over && !continuing && !self.teaching() && self.confirm.is_none() {
+            let (id, whole) = (self.next_id(), self.whole());
+            let done_task = std::mem::replace(&mut self.task, Task::new(id, whole));
+            if done_task.engaged || !done_task.steps.is_empty() {
+                self.log.ev("task_end", json!({"why": "新任务归档", "steps": done_task.steps.len()}));
+                self.remember(done_task, false);
+            }
+        }
         let t = &mut self.task;
         if !t.heard.is_empty() {
             t.heard.push('\n');

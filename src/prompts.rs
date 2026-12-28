@@ -31,6 +31,10 @@ const MARKS_NOW: &str = "has_marks";
 const MARKS_PAST: &str = "had_marks";
 const STREAMED: &str = "streaming";
 const WHOLE: &str = "push_to_talk";
+const FILM: &str = "film";
+const MEMORY_TAG: &str = "memory";
+const RECORDS: &str = "records";
+const SECOND_LOOK_TAG: &str = "second_look";
 
 /// What a provider of this make is delivered with.
 fn texts_for(api: Api) -> &'static [Text] {
@@ -57,6 +61,14 @@ pub struct Case {
     pub elevated: bool,
     /// Words come only when the user is through with a sentence, for nothing listens all the time.
     pub whole: bool,
+    /// DeepSeek second-look cropped aiming for small targets is enabled.
+    pub twice: bool,
+    /// Fleeting screen-change replay (`watch`) is enabled.
+    pub film: bool,
+    /// Local user preferences (`remember`) are enabled.
+    pub memory: bool,
+    /// 7-day local task history (`past_days`) is enabled.
+    pub records: bool,
 }
 
 /// Texts by name, from one TOML file.
@@ -170,7 +182,7 @@ impl Prompts {
         let named = |folder: &str, all: &[Text], name: &str| Named::read(&format!("{folder}/{name}"), &get(folder, all, name)?, original(all, name));
         let own = texts_for(api);
         Ok(Self {
-            main: prompt(provider, own, "system.md", &[SMALL, ASK_FIRST, NOT_ADMIN, STREAMED, WHOLE])?,
+            main: prompt(provider, own, "system.md", &[SMALL, ASK_FIRST, NOT_ADMIN, STREAMED, WHOLE, FILM, MEMORY_TAG, RECORDS, SECOND_LOOK_TAG])?,
             quick: prompt(provider, own, "quick.md", &[MARKS_NOW, MARKS_PAST, STREAMED, WHOLE])?,
             watch: prompt(LIVE, &FOR_LIVE, "watch.md", &[])?,
             listen: prompt(LIVE, &FOR_LIVE, "listen.md", &[])?,
@@ -181,7 +193,20 @@ impl Prompts {
     }
 
     pub fn main(&self, c: Case) -> String {
-        pick(&self.main, &[(SMALL, c.small), (ASK_FIRST, c.ask_first), (NOT_ADMIN, !c.elevated), (STREAMED, !c.whole), (WHOLE, c.whole)])
+        pick(
+            &self.main,
+            &[
+                (SMALL, c.small),
+                (ASK_FIRST, c.ask_first),
+                (NOT_ADMIN, !c.elevated),
+                (STREAMED, !c.whole),
+                (WHOLE, c.whole),
+                (FILM, c.film),
+                (MEMORY_TAG, c.memory),
+                (RECORDS, c.records),
+                (SECOND_LOOK_TAG, c.twice),
+            ],
+        )
     }
 
     /// `marks`: something of ours is on the screen. `past`: something was.
@@ -290,11 +315,19 @@ pub fn read_text(path: &Path) -> Result<String> {
     Ok(text.trim_start_matches('\u{feff}').replace("\r\n", "\n"))
 }
 
+pub fn write_text(path: &Path, text: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, format!("\u{feff}{}", text.replace("\r\n", "\n").replace('\n', "\r\n")))
+        .with_context(|| format!("无法写入 {}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: Case = Case { screens: true, small: true, parts: false, ask_first: true, elevated: false, whole: false };
+    const ALL: Case = Case { screens: true, small: true, parts: false, ask_first: true, elevated: false, whole: false, twice: false, film: false, memory: false, records: false };
 
     fn folder(name: &str) -> Home {
         let dir = std::env::temp_dir().join(format!("sayhand-{name}-{}", std::process::id()));
@@ -362,7 +395,7 @@ mod tests {
     /// Wording that was removed on purpose and must not creep back in.
     #[test]
     fn the_prompt_describes_and_does_not_forbid() {
-        for (t, most) in [(Prompts::default().main(ALL), 3200), (Prompts::of(Api::DeepSeek).main(Case { whole: true, ..ALL }), 4400)] {
+        for (t, most) in [(Prompts::default().main(ALL), 3600), (Prompts::of(Api::DeepSeek).main(Case { whole: true, ..ALL }), 4800)] {
             for gone in ["绝不", "一律", "千万", "禁止", "dxdiag", "最多两次", "不要打开"] {
                 assert!(!t.contains(gone), "{gone}");
             }

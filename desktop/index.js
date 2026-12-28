@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,safeStorage,session,screen}=require('electron')
+const {app,BrowserWindow,ipcMain,safeStorage,session,screen,shell}=require('electron')
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process')
 const asr=require('./asr')
 const {fit}=require('./bounds')
@@ -238,6 +238,15 @@ else app.whenReady().then(()=>{
   })
   ipcMain.on('action',(e,k,data)=>{
     if(e.sender===panel?.webContents&&k==='dismiss')return panel.close()
+    if(e.sender===panel?.webContents&&k==='openUrl'){
+      const allowed=new Set([
+        'https://console.volcengine.com/speech',
+        'https://platform.deepseek.com/api_keys',
+        'https://platform.deepseek.com/usage'
+      ])
+      if(typeof data==='string'&&allowed.has(data))shell.openExternal(data)
+      return
+    }
     if(e.sender!==orb.webContents)return
     if(k==='settings')configure()
     if(k==='start')launch()

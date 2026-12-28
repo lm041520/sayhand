@@ -123,6 +123,18 @@ button:focus-visible{outline:2px solid #7386ed}
 #limits{padding-top:9px}
 #limits label{margin:3px 14px 4px 0}
 #limits p{margin:5px 0}
+.guide-row{display:flex;align-items:center;gap:12px;margin-top:7px;font-size:12px;color:#66738b}
+.guide-row button{padding:2px 4px;font-size:12px;color:#3853c4;border-radius:6px;white-space:nowrap}
+.guide-row button:hover{background:#edf2ff;color:#2740b5}
+.guide-row .guide-toggle{margin-left:auto;color:#556380}
+.guide-box{
+  margin-top:7px;padding:9px 12px;border-radius:10px;
+  background:#f6f8fe;border:1px solid #e1e8fa;
+  font-size:11.8px;line-height:1.65;color:#415072
+}
+.guide-box ol{margin:0;padding-left:17px}
+.guide-box li{margin:2px 0}
+.guide-box b{display:inline;margin:0;font:600 11.8px "Microsoft YaHei UI";color:#23335a;letter-spacing:0}
 </style>
 <main><aside><b><i></i>Sayhand</b>
 <button class="active"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m12 12 9-9m-5 5 3 3m0-6 2 2"/></svg>模型配置</button>
@@ -134,14 +146,38 @@ button:focus-visible{outline:2px solid #7386ed}
 <h2>语音识别</h2>
 <div class="provider">
 <div class="row"><i class="logo voice"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg></i>
-<div><strong>豆包流式语音识别 2.0</strong><p>火山引擎 · 小时版</p></div><em id="v">待配置</em></div>
-<div class="field"><input id="voice" type="password" placeholder="豆包语音控制台的 API Key" autocomplete="off"><button type="button" class="eye" data-for="voice" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
+<div><strong>豆包流式语音识别 2.0</strong><p>火山引擎 · 新版豆包语音控制台（必填，用于实时语音转文字）</p></div><em id="v">待配置</em></div>
+<div class="field"><input id="voice" type="password" placeholder="粘贴新版豆包语音控制台的 API Key" autocomplete="off"><button type="button" class="eye" data-for="voice" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
+<div class="guide-row">
+<button type="button" data-open="https://console.volcengine.com/speech">打开豆包语音控制台 ↗</button>
+<button type="button" class="guide-toggle" data-guide="voiceGuide" aria-expanded="false">详细配置步骤 ▾</button>
+</div>
+<div class="guide-box" id="voiceGuide" hidden>
+<ol>
+<li>点击上方打开 <b>火山引擎 · 豆包语音控制台</b>（console.volcengine.com/speech），登录账号并完成个人实名认证。</li>
+<li>确认页面顶部选中的<b>项目</b>（默认 <b>default</b> 即可；注意：开通服务与创建 API Key 必须在<b>同一个项目</b>下）。</li>
+<li>左侧导航进入 <b>「开通管理」</b>，找到 <b>「流式语音识别 2.0」</b>（小时版，资源 ID：volc.seedasr.sauc.duration）点击开通（新账号通常有免费体验时长）。</li>
+<li>左侧导航进入 <b>「API Key」</b> 页面（新版单 Key 鉴权，<b>无需</b>旧版的 AppID / Access Token），点击创建并复制 <b>API Key</b> 粘贴到上方输入框即可。</li>
+</ol>
+</div>
 </div>
 <h2>桌面控制 <span>选择一个模型来理解截图、操作电脑</span></h2>
 <div class="provider" id="deep">
 <div class="row"><i class="logo deep"><svg viewBox="0 0 24 24"><path d="M2 8c5-2 7 7 13 4 1-3 3-5 7-5-1 3-2 4-4 5 2 0 3 1 4 3-3 1-4 0-6-1C11 23 3 17 2 8Z" fill="currentColor"/><circle cx="6" cy="12" r=".7" stroke="white"/></svg></i>
 <div><strong>DeepSeek Flash</strong><em id="b">待配置</em></div><button class="choose" id="useDeep">选用</button></div>
-<div class="field"><input id="brain" type="password" placeholder="DeepSeek API Key" autocomplete="off"><button type="button" class="eye" data-for="brain" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
+<div class="field"><input id="brain" type="password" placeholder="粘贴 DeepSeek API Key（sk-...）" autocomplete="off"><button type="button" class="eye" data-for="brain" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
+<div class="guide-row">
+<button type="button" data-open="https://platform.deepseek.com/api_keys">获取 API Key ↗</button>
+<button type="button" data-open="https://platform.deepseek.com/usage">充值 / 查余额 ↗</button>
+<button type="button" class="guide-toggle" data-guide="deepGuide" aria-expanded="false">详细配置步骤 ▾</button>
+</div>
+<div class="guide-box" id="deepGuide" hidden>
+<ol>
+<li>点击上方打开 <b>DeepSeek 开放平台</b>，登录账号后在「API Keys」页点击创建并复制密钥（以 <b>sk-</b> 开头，只显示一次请及时保存）。</li>
+<li>点击「充值 / 查余额」少量充值（如 ¥10，开启缓存后实测约 ¥0.2/分钟，非常耐用）。</li>
+<li>将密钥粘贴到上方输入框，点击卡片右侧「选用」，再点右下角「保存设置」即可开始使用。</li>
+</ol>
+</div>
 </div>
 <div class="provider" id="gpt">
 <div class="row"><i class="logo gpt"><svg viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7z M12 7l4.5 2.5v5L12 17l-4.5-2.5v-5z M12 2v5m9 10-4.5-2.5M3 17l4.5-2.5"/></svg></i>

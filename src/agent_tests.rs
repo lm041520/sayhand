@@ -48,7 +48,7 @@ fn rig(name: &str) -> Rig {
         let r = |a: &annotate::Rf| crate::frame::Rect { x0: a[0] as i32, y0: a[1] as i32, x1: a[2] as i32 + 1, y1: a[3] as i32 + 1 };
         ours.set_ours(&areas.iter().map(r).collect::<Vec<_>>())
     });
-    let mut a = Agent::new(Parts { cfg, view: Arc::new(View::new(two_screens(), 0)), log, ledger, vision: Arc::new(vision), store, pages: Default::default(), generation, next: Default::default(), tip: Default::default(), jobs: jtx, tx, ink, opts, hearing });
+    let mut a = Agent::new(Parts { cfg, view: Arc::new(View::new(two_screens(), 0)), log, ledger, vision: Arc::new(vision), store, pages: Default::default(), generation, next: Default::default(), tip: Default::default(), jobs: jtx, tx, ink, opts, hearing, memory: None });
     a.greeted -= Duration::from_secs(10);
     let (audio_tx, _) = mpsc::unbounded_channel();
     a.session = Some(Session { id: 1, stop: None, audio_tx, _audio: None, _screen: None, up: true, sees: false, notes: mpsc::unbounded_channel().0 });
@@ -65,7 +65,7 @@ impl Rig {
         *self.a.flights.iter().rfind(|(_, f)| !f.quick && !f.used).expect("a request is in flight").0
     }
     fn reply(&mut self, id: u64, action: Action) {
-        self.a.on_model(id, (1920, 1080), ModelEv::Call { action, call: String::new() });
+        self.a.on_model(id, (1920, 1080), ModelEv::Call { action, call: String::new(), target: None });
     }
     fn done(&mut self, changed: bool) {
         // by then the answer is there completely
@@ -2118,6 +2118,7 @@ async fn keypad_with(name: &str, per_answer: usize, session: bool, last: Option<
         store: r.a.store.clone(),
         speed: crate::config::Speed::Balanced,
         settle: Settle { first: ms(350), quiet: ms(150), max: ms(1500) },
+        stroke: ms(60),
         generation: r.a.generation.clone(),
         reserved: vec![],
         aimed: None,

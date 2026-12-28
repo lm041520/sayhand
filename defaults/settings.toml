@@ -5,6 +5,7 @@
 provider = "openai"                # openai | deepseek | the name of a custom [provider.<name>]
 session = true                     # keep one conversation going; false: every request is self-contained
 quick = true                       # open apps through a text-only request, about 0.5 s faster
+film = true                        # keep a short replay buffer so the model can watch fleeting screen changes
 max_parallel = 3                   # concurrent requests while the user is speaking
 hedge_ms = 2500                    # send a second request when one shows no activity for this long
 
@@ -25,10 +26,12 @@ transcribe = "openai"              # speech to text for push to talk: openai | d
 model = "deepseek-flash"           # needs image input
 effort = "low"                     # none | low | high | max. Text-only requests always use none
 think = "high"                     # only with live
-small_height = 0                   # 0: the largest size DeepSeek does not scale down (1722x966 for 16:9)
+small_height = 720                 # 1274x714 (14px-aligned): ~50% fewer image tokens & faster prefill while second_look crops native res
 show_press = true                  # after a click without visible change, attach an enlarged crop of that spot
+second_look = true                 # zoom in and 3-vote aim before clicking small/narrow targets
+plain_after_ms = 3500              # race a non-thinking request if thinking has no action after this long
 halves = false                     # attach enlarged left and right halves to every request
-keep_tokens = 18000                # the whole conversation is sent every time, so keep it short
+keep_tokens = 44000                # keep ~25-30 720p turns for 93-96% DeepSeek prefix cache hits before clean anew
 url = "https://api.deepseek.com"
 key_env = "DEEPSEEK_API_KEY"
 live = ""                          # "gpt-live-1.2" works here too and needs an OpenAI key
@@ -63,6 +66,7 @@ rest_s = 4.0                       # hide the overlay after this many idle secon
 speed = "balanced"                 # deliberate | balanced | fast
 still_ms = 50                      # borrow the system pointer once the user has kept it still this long
 patience_ms = 2000                 # give up on a click after waiting this long for the pointer
+stroke_ms = 60                     # minimum time per segment when drawing a multi-segment curve
 
 [screen]
 stop_button = true                 # task name and stop button at the top of the screen
@@ -78,6 +82,10 @@ check_steps = 40                   # tell the model how long it has worked every
 task_clear_s = 45                  # drop unnamed tasks after this many idle seconds
 wait_screen_s = 600                # look again after waiting this long for the screen to change
 away_s = 1800                      # disconnect after this many seconds without speech or input; 0: never
+go_on_s = 3.0                      # auto-resume after the user lets go of mouse/keyboard for this many seconds; 0: wait for speech
+
+[memory]
+keep_days = 7                      # keep local task history for this many days (0: disabled)
 
 [hotkeys]
 toggle  = "ctrl+alt+shift+f9"      # start / stop the session

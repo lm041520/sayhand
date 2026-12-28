@@ -213,6 +213,11 @@ pub struct Hold {
 }
 
 impl Hold {
+    /// Reserve another hold on the same ledger (e.g., for concurrent second-look votes).
+    pub fn another(&self, model: &str, tier: &str, images: usize) -> Option<Self> {
+        self.ledger.hold(model, tier, images)
+    }
+
     pub fn settle(mut self, usd: f64, info: Value) {
         self.settled = true;
         self.ledger.inner.lock().unwrap().held -= self.est;

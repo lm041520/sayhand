@@ -39,6 +39,7 @@ pub fn as_sent(message: &mut Value) {
 
 /// Strip ephemeral per-turn environment metadata (old timestamps, window lists, mark/page directories, UIA hints)
 /// from older history messages so multi-step browsing tasks do not bloat +800 tokens per scroll.
+#[cfg(test)]
 fn strip_ephemeral_text(text: &str) -> String {
     let mut out = Vec::new();
     let mut skipping_list = false;
@@ -73,6 +74,7 @@ fn strip_ephemeral_text(text: &str) -> String {
 
 /// Keep full screenshots only for the most recent `keep_recent` history turns and dehydrate ephemeral
 /// metadata on older user turns while preserving all user speech, tool calls, results, and notes.
+#[cfg(test)]
 fn prune_old_images(items: &[Arc<str>], keep_recent: usize) -> Vec<Arc<str>> {
     let img_indices: Vec<usize> = items.iter().enumerate().filter(|(_, s)| s.contains("\"input_image\"")).map(|(i, _)| i).collect();
     let drop_img_until = if img_indices.len() > keep_recent { img_indices[img_indices.len() - keep_recent] } else { 0 };
@@ -351,14 +353,10 @@ impl Line {
             as_(&mut i);
             Arc::<str>::from(i.to_string())
         });
-        // the pictures are put into the request as they are, not read and written again each time
-        let sent_history = if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
-            prune_old_images(&said, 1)
-        } else {
-            said.clone()
-        };
+        // Keep earlier turns byte-identical so DeepSeek's strict prefix cache hits 75-85% across turns;
+        // clean resets happen via `anew` once `keep_tokens` is reached.
         let rest = body.to_string();
-        let whole = sent_history.iter().cloned().chain(written(as_sent)).collect::<Vec<_>>().join(",");
+        let whole = said.iter().cloned().chain(written(as_sent)).collect::<Vec<_>>().join(",");
         let whole = format!("{{\"input\":[{whole}],{}", &rest[1..]);
         said.extend(written(as_kept));
         let (http, me) = (http.clone(), self.clone());

@@ -13,6 +13,19 @@ document.querySelectorAll('.eye').forEach(btn=>{
     btn.style.color=show?'#3850d6':''
   }
 })
+document.querySelectorAll('[data-open]').forEach(btn=>{
+  btn.onclick=()=>desk.action('openUrl',btn.dataset.open)
+})
+document.querySelectorAll('.guide-toggle').forEach(btn=>{
+  btn.onclick=()=>{
+    const box=$('#'+btn.dataset.guide)
+    const open=box.hidden
+    box.hidden=!open
+    btn.setAttribute('aria-expanded',String(open))
+    btn.textContent=open?'收起步骤 ▴':'详细配置步骤 ▾'
+    if(open)box.scrollIntoView({block:'nearest'})
+  }
+})
 document.onkeydown=e=>{
   if(e.key==='Escape')desk.action('dismiss')
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();$('#save').click()}
