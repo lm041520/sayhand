@@ -104,7 +104,7 @@ fn request(to: &Transcribe) -> (String, Vec<(&str, &str)>) {
             (at(&to.url, "audio/transcriptions"), fields)
         }
         // nothing can be chosen there
-        Api::DeepSeek => (at(&to.url, "v1/tools/asr"), vec![]),
+        Api::DeepSeek | Api::OpenAiChat | Api::Anthropic => (at(&to.url, "v1/tools/asr"), vec![]),
     }
 }
 

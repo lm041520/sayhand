@@ -43,22 +43,39 @@ section!(Price { input: f64 = 0.0, cached: f64 = 0.0, written: f64 = 0.0, output
 /// The built-in providers. A custom one names the one whose protocol it speaks.
 pub const OPENAI: &str = "openai";
 pub const DEEPSEEK: &str = "deepseek";
+pub const OPENAI_CHAT: &str = "openai_chat";
+pub const ANTHROPIC: &str = "anthropic";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
-    /// Remembers the conversation as long as the connection lives.
+    /// OpenAI Responses API (stateful WebSocket + `previous_response_id`).
     OpenAi,
-    /// Remembers nothing: every question brings the whole conversation along.
+    /// DeepSeek Responses-style HTTP API (stateless full history).
     DeepSeek,
+    /// Standard OpenAI Chat Completions API (`/v1/chat/completions`, compatible with OpenRouter, Qwen-VL, Doubao, Ollama, etc.).
+    OpenAiChat,
+    /// Anthropic Messages API (`/v1/messages`, Claude with ephemeral prompt caching).
+    Anthropic,
 }
 
 impl Api {
     pub fn named(name: &str) -> Option<Self> {
-        [(OPENAI, Self::OpenAi), (DEEPSEEK, Self::DeepSeek)].into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name.trim())).map(|(_, a)| a)
+        match name.trim().to_ascii_lowercase().as_str() {
+            "openai" | "openai_responses" => Some(Self::OpenAi),
+            "deepseek" | "deepseek_responses" => Some(Self::DeepSeek),
+            "openai_chat" | "chat" | "chat_completions" => Some(Self::OpenAiChat),
+            "anthropic" | "claude" => Some(Self::Anthropic),
+            _ => None,
+        }
     }
 
     pub fn name(self) -> &'static str {
-        if self == Self::OpenAi { OPENAI } else { DEEPSEEK }
+        match self {
+            Self::OpenAi => OPENAI,
+            Self::DeepSeek => DEEPSEEK,
+            Self::OpenAiChat => OPENAI_CHAT,
+            Self::Anthropic => ANTHROPIC,
+        }
     }
 }
 
@@ -142,6 +159,14 @@ impl Provider {
             Api::DeepSeek => Self {
                 name: s(DEEPSEEK), api, auth: AuthMode::ApiKey, model: s("deepseek-flash"), effort: s("low"), think: s("high"), tier: String::new(), small_height: 720, halves: false, show_press: true, second_look: true, plain_after_ms: 3500, keep_tokens: 44_000,
                 url: s("https://api.deepseek.com"), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(),
+            },
+            Api::OpenAiChat => Self {
+                name: s(OPENAI_CHAT), api, auth: AuthMode::ApiKey, model: s("gpt-4o"), effort: s("none"), think: s("none"), tier: String::new(), small_height: 720, halves: false, show_press: true, second_look: false, plain_after_ms: 0, keep_tokens: 32_000,
+                url: s("https://api.openai.com/v1"), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(),
+            },
+            Api::Anthropic => Self {
+                name: s(ANTHROPIC), api, auth: AuthMode::ApiKey, model: s("claude-sonnet-4-5"), effort: s("none"), think: s("none"), tier: String::new(), small_height: 720, halves: false, show_press: true, second_look: false, plain_after_ms: 0, keep_tokens: 32_000,
+                url: s("https://api.anthropic.com"), key_env: s("ANTHROPIC_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(),
             },
         }
     }
@@ -293,7 +318,7 @@ impl Config {
                     all.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
                     format!("[model] provider = \"{name}\" 未定义，可用：{}", all.join("、"))
                 }
-                Some((n, _)) => format!("[provider.{n}] api 应为 {OPENAI} 或 {DEEPSEEK}"),
+                Some((n, _)) => format!("[provider.{n}] api 应为 {OPENAI}、{DEEPSEEK}、{OPENAI_CHAT} 或 {ANTHROPIC}"),
             });
         };
         let (base, l) = (Provider::of(api), found.map(|f| f.1.clone()).unwrap_or_default());
@@ -378,11 +403,11 @@ impl Config {
                 return Err(format!("{place} key_env 应为环境变量名，例如 \"{}\"，不能是 key 本身", Provider::of(b.api).key_env));
             }
         }
-        if b.api == Api::DeepSeek && !b.tier.is_empty() {
+        if !b.api.capabilities().stateful_ws && !b.tier.is_empty() {
             return Err(format!("{section} tier 只用于 {OPENAI}"));
         }
-        if b.api == Api::OpenAi && (b.halves || b.show_press) {
-            return Err(format!("{section} halves 和 show_press 只用于 {DEEPSEEK}"));
+        if !b.api.capabilities().parts && (b.halves || b.show_press) {
+            return Err(format!("{section} halves 和 show_press 不支持 {OPENAI}"));
         }
         if !(12..=64).contains(&self.mouse.size) {
             return Err(format!("[mouse] size 取值范围为 12–64，当前为 {}", self.mouse.size));

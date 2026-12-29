@@ -341,7 +341,7 @@ impl Agent {
         (t.last_heard, t.touched, t.finished) = (now, now, None);
         (t.engaged, t.addressed, t.think) = (true, 1.0,
             std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some()
-            && self.cfg.provider.name == "deepseek" && needs_plan(words));
+            && self.cfg.provider.api.capabilities().plain_race && needs_plan(words));
         t.plain_streak = 0;
         t.spoken_to();
         if answers {

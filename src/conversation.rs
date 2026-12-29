@@ -5,7 +5,9 @@
 //! DeepSeek has nothing like that: it remembers nothing, and there is no connection to keep. There every question is a request of its own
 //! that brings along everything said before it, which is kept here. For everybody else this looks like a connection that never breaks.
 use crate::auth::Auth;
+use crate::config::Api;
 use crate::log::Log;
+use crate::protocol;
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -143,6 +145,7 @@ struct State {
 
 #[derive(Clone)]
 pub struct Line {
+    api: Api,
     url: String,
     auth: Auth,
     log: Log,
@@ -166,12 +169,17 @@ fn last(kind: &str) -> bool {
 impl Line {
     /// `url`: the address for ordinary requests.
     pub fn new(url: &str, auth: Auth, log: Log) -> Self {
-        Self { url: url.replacen("http", "ws", 1), auth, log, http: None, pictures: Arc::default(), state: Arc::default() }
+        Self { api: Api::OpenAi, url: url.replacen("http", "ws", 1), auth, log, http: None, pictures: Arc::default(), state: Arc::default() }
     }
 
-    /// For a service that remembers nothing.
+    /// For a service that remembers nothing (defaults to DeepSeek Responses).
     pub fn telling_all(url: &str, auth: Auth, log: Log, http: reqwest::Client) -> Self {
-        Self { url: url.into(), auth, log, http: Some(http), pictures: Arc::default(), state: Arc::default() }
+        Self::telling_all_for(Api::DeepSeek, url, auth, log, http)
+    }
+
+    /// For any stateless HTTP protocol (`DeepSeek`, `OpenAiChat`, `Anthropic`).
+    pub fn telling_all_for(api: Api, url: &str, auth: Auth, log: Log, http: reqwest::Client) -> Self {
+        Self { api, url: url.into(), auth, log, http: Some(http), pictures: Arc::default(), state: Arc::default() }
     }
 
     // OpenAI rejects stream_id. Never let two untagged answers share one socket.
@@ -353,33 +361,58 @@ impl Line {
             as_(&mut i);
             Arc::<str>::from(i.to_string())
         });
-        // Keep earlier turns byte-identical so DeepSeek's strict prefix cache hits 75-85% across turns;
+        // Keep earlier turns byte-identical so strict prefix caches hit 90%+ across turns;
         // clean resets happen via `anew` once `keep_tokens` is reached.
-        let rest = body.to_string();
-        let whole = said.iter().cloned().chain(written(as_sent)).collect::<Vec<_>>().join(",");
-        let whole = format!("{{\"input\":[{whole}],{}", &rest[1..]);
+        let whole = if self.api == Api::DeepSeek {
+            let rest = body.to_string();
+            let joined = said.iter().cloned().chain(written(as_sent)).collect::<Vec<_>>().join(",");
+            format!("{{\"input\":[{joined}],{}", &rest[1..])
+        } else {
+            let all_items: Vec<Value> = said
+                .iter()
+                .cloned()
+                .chain(written(as_sent))
+                .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
+                .collect();
+            body["input"] = Value::Array(all_items);
+            protocol::translate_body(self.api, body).to_string()
+        };
         said.extend(written(as_kept));
         let (http, me) = (http.clone(), self.clone());
         tokio::spawn(async move {
             let went = async {
-                let req = http.post(&me.url).header(AUTHORIZATION, me.auth.header().await?).header("Content-Type", "application/json").body(whole);
+                let auth = me.auth.header().await?;
+                let req = protocol::apply_headers(http.post(&me.url), me.api, &auth)
+                    .header("Content-Type", "application/json")
+                    .body(whole);
                 let r = req.send().await?;
                 if !r.status().is_success() {
                     bail!("HTTP {}: {}", r.status(), r.text().await.unwrap_or_default().chars().take(300).collect::<String>());
                 }
                 let (mut buf, mut stream) = (vec![], r.bytes_stream());
+                let mut adapter = protocol::SseAdapter::for_api(me.api);
                 while let Some(chunk) = stream.next().await {
                     buf.extend_from_slice(&chunk?);
                     while let Some(p) = buf.iter().position(|&c| c == b'\n') {
                         let line: Vec<u8> = buf.drain(..=p).collect();
-                        let Some(Ok(v)) = line.strip_prefix(b"data: ").map(serde_json::from_slice::<Value>) else { continue };
-                        if v["type"] == "response.completed" {
-                            me.keep(number, &v["response"], std::mem::take(&mut said));
+                        let line = String::from_utf8_lossy(&line);
+                        let Some(data) = line.trim_end().strip_prefix("data:") else { continue };
+                        for v in adapter.feed_line(data) {
+                            if v["type"] == "response.completed" {
+                                me.keep(number, &v["response"], std::mem::take(&mut said));
+                            }
+                            if tx.send(v).is_err() {
+                                return Ok(());
+                            }
                         }
-                        // nobody waits for it any more: that also ends the request
-                        if tx.send(v).is_err() {
-                            return Ok(());
-                        }
+                    }
+                }
+                for v in adapter.finish() {
+                    if v["type"] == "response.completed" {
+                        me.keep(number, &v["response"], std::mem::take(&mut said));
+                    }
+                    if tx.send(v).is_err() {
+                        return Ok(());
                     }
                 }
                 anyhow::Ok(())

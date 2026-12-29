@@ -1,217 +1,377 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self';img-src 'self' data:;style-src 'unsafe-inline';script-src 'self'"><title>Sayhand 设置</title>
 <style>
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#d7deec;border-radius:99px}
+::-webkit-scrollbar-thumb:hover{background:#b8c3d9}
 body{padding:10px;margin:0;color:#1e2433;font:13px "Microsoft YaHei UI";user-select:none}
 main{
-  display:grid;grid-template-columns:182px 1fr;background:#fff;border-radius:22px;overflow:hidden;
-  height:604px;border:1px solid rgba(28,42,84,.12);box-shadow:0 12px 30px rgba(15,28,72,.16),0 2px 8px rgba(15,28,72,.08)
+  display:grid;grid-template-columns:164px 1fr;background:#fff;border-radius:20px;overflow:hidden;
+  height:616px;border:1px solid rgba(28,42,84,.12);box-shadow:0 12px 30px rgba(15,28,72,.16),0 2px 8px rgba(15,28,72,.08)
 }
 aside{
   -webkit-app-region:drag;
-  background:radial-gradient(ellipse 220px 156px at 18% 4%,#d8e8ff,transparent 72%),linear-gradient(160deg,#f3f6fd,#eff1f8);
-  padding:24px 14px 20px;display:flex;flex-direction:column;gap:4px;border-right:1px solid #ebeff7
+  background:radial-gradient(ellipse 220px 156px at 18% 4%,#dceaff,transparent 72%),linear-gradient(165deg,#f5f7fd,#f0f2f9);
+  padding:22px 12px 18px;display:flex;flex-direction:column;gap:4px;border-right:1px solid #ebeff7
 }
-b{font:650 19px "Segoe UI";display:flex;align-items:center;gap:10px;margin:0 6px 28px;letter-spacing:-.5px;color:#18233c}
-b i{
-  width:32px;height:32px;border-radius:50%;flex:none;
+b.brand{font:650 18px "Segoe UI";display:flex;align-items:center;gap:9px;margin:0 6px 22px;letter-spacing:-.5px;color:#18233c}
+b.brand i{
+  width:28px;height:28px;border-radius:50%;flex:none;
   background:radial-gradient(ellipse at 30% 18%,#fff,#a6e5ff 35%,#639aff 52%,#6651ef 70%,#eba7ff 82%,#fff);
   box-shadow:0 3px 9px rgba(88,98,181,.32),inset 0 1px 2px #fff
 }
 button,input,select{font:inherit;color:inherit;border:0;outline:0}
-button{border-radius:10px;padding:9px 16px;cursor:pointer;background:transparent;transition:background .16s ease,color .16s ease,box-shadow .16s ease,border-color .16s ease,transform .1s ease}
+button{border-radius:10px;padding:8px 14px;cursor:pointer;background:transparent;transition:background .15s,color .15s,border-color .15s,transform .1s}
 button:hover:not(:disabled){background:#151d420c}
 button:active:not(:disabled){transform:scale(.98)}
-button:disabled{opacity:.55;cursor:not-allowed}
+button:disabled{opacity:.5;cursor:not-allowed}
 aside button{
-  -webkit-app-region:no-drag;position:relative;text-align:left;display:flex;align-items:center;gap:11px;padding:11px 12px;
-  color:#4c5770;font-weight:500
+  -webkit-app-region:no-drag;position:relative;text-align:left;display:flex;align-items:center;gap:10px;padding:10px 12px;
+  color:#525d76;font-weight:500
 }
-aside button:hover{background:rgba(255,255,255,.62);color:#253357}
-svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;width:17px;flex:none}
-aside .active{background:#fff;color:#3850d6;box-shadow:0 2px 8px rgba(24,48,108,.09);font-weight:600}
-aside .active::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(180deg,#436bf0,#6a52df)}
-article{display:flex;flex-direction:column;min-width:0;position:relative;background:#fff}
-header{-webkit-app-region:drag;padding:24px 30px 16px;font-size:19px;font-weight:600;color:#172138}
+aside button:hover{background:rgba(255,255,255,.7);color:#253357}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;width:16px;flex:none}
+aside .active{background:#fff;color:#3850d6;box-shadow:0 2px 8px rgba(24,48,108,.08);font-weight:600}
+aside .active::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(180deg,#436bf0,#6a52df)}
+aside small{margin:auto 8px 0;font-size:11px;color:#8890a6;line-height:1.5}
+article{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;background:#fff}
+header{-webkit-app-region:drag;padding:18px 24px 12px;font-size:17px;font-weight:600;color:#172138;flex:none;border-bottom:1px solid #f1f3f9}
 #close{
-  position:absolute;top:18px;right:20px;width:32px;height:32px;padding:0;border-radius:10px;
-  font-size:20px;color:#737b90;display:grid;place-items:center;-webkit-app-region:no-drag
+  position:absolute;top:12px;right:16px;width:30px;height:30px;padding:0;border-radius:9px;
+  font-size:19px;color:#737b90;display:grid;place-items:center;-webkit-app-region:no-drag
 }
 #close:hover{background:#f1f3f9;color:#21283c}
-section{padding:2px 30px 8px;animation:fade .16s ease}
-@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-h3{margin:8px 0 4px;font-size:13.5px;font-weight:600;color:#1c253b;display:flex;align-items:center;justify-content:space-between;gap:8px}
-small,p{font-size:12px;color:#6f778c;line-height:1.65}
-aside small{margin:auto 8px 0;font-size:11.5px;color:#848ca2}
-p{margin:0 0 9px}
-.field{position:relative;margin:3px 0 15px}
+section{flex:1;min-height:0;overflow:auto;padding:16px 24px 14px;animation:fade .14s ease}
+@keyframes fade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+section.split{display:grid;grid-template-columns:224px 1fr;gap:0;padding:0;overflow:hidden}
+.plist-wrap{
+  display:flex;flex-direction:column;min-height:0;background:#fafbfe;
+  border-right:1px solid #edf0f7;padding:12px 10px 12px 12px
+}
+.plist{flex:1;overflow:auto;display:flex;flex-direction:column;gap:3px;padding-right:3px}
+.pitem{
+  width:100%;text-align:left;padding:9px 10px;border-radius:10px;border:1px solid transparent;
+  display:flex;flex-direction:column;gap:3px;background:transparent
+}
+.pitem:hover{background:#eff3fb}
+.pitem.viewing{background:#fff;border-color:#d4dff8;box-shadow:0 1px 4px rgba(38,63,138,.06)}
+.pitem-top{display:flex;align-items:center;gap:7px;min-width:0}
+.pitem-name{font-weight:600;font-size:12.6px;color:#1e2942;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.pitem-sub{font-size:11px;color:#7d879f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:14px}
+.dot{width:7px;height:7px;border-radius:50%;background:#cfd6e4;flex:none}
+.dot.ok{background:#12a37f}
+.badge-use{font-size:10px;padding:1px 6px;border-radius:99px;background:#dff6ee;color:#0e7a5f;font-weight:600;white-space:nowrap;flex:none}
+#addCustom{
+  margin-top:10px;width:100%;padding:8px 10px;border-radius:10px;border:1px dashed #c4cfe8;
+  color:#3853c4;font-size:12px;font-weight:500;background:#fff;flex:none
+}
+#addCustom:hover{background:#f2f5ff;border-color:#8da3ea}
+.detail{overflow:auto;min-height:0;padding:18px 24px 16px}
+.detail-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.detail-meta{min-width:0;flex:1}
+.detail-title{font-size:16px;font-weight:600;color:#18233c;display:flex;align-items:center;gap:8px}
+.proto-pill{font-size:11px;font-weight:500;color:#4a5d8f;background:#eef2fc;border-radius:6px;padding:2px 7px;white-space:nowrap}
+.btn-use{border:1px solid #cdd7f5;background:#f3f6ff;color:#304dc7;font-weight:600;font-size:12px;padding:7px 14px;border-radius:9px;white-space:nowrap}
+.btn-use.active{background:#0f8c6c;border-color:#0f8c6c;color:#fff}
+.btn-del{border:1px solid #f0cfd4;background:#fff;color:#b4293b;font-size:12px;padding:7px 10px;border-radius:9px;white-space:nowrap}
+.btn-del:hover{background:#fff2f4}
+.btn-sec{border:1px solid #d7ddea;background:#fff;color:#2c3650;font-size:12px;padding:0 12px;height:36px;border-radius:9px;white-space:nowrap}
+.btn-sec:hover:not(:disabled){background:#f5f7fc;border-color:#bfc9de}
+.btn-pri{background:linear-gradient(125deg,#436bf0,#6650de);color:#fff;font-weight:600;font-size:12px;padding:7px 14px;border-radius:9px;white-space:nowrap}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grp{margin-bottom:14px}
+.grp label.lbl{display:flex;align-items:center;justify-content:space-between;font-size:12.2px;font-weight:600;color:#35405a;margin-bottom:5px}
+.grp label.lbl span{font-weight:400;color:#7a849c;font-size:11.2px}
+.field{position:relative}
 input:not([type=checkbox]),select{
-  width:100%;padding:10px 13px;border-radius:10px;border:1px solid #dce1ec;background:#fafbfe;
-  transition:border-color .16s ease,box-shadow .16s ease,background .16s ease
+  width:100%;height:36px;padding:0 11px;border-radius:9px;border:1px solid #dce1ec;background:#fafbfe;font-size:12.8px;
+  transition:border-color .15s,box-shadow .15s,background .15s
 }
-.field input{padding-right:38px;margin:0}
+.field input{padding-right:34px}
 select{
-  margin:3px 0 15px;appearance:none;padding-right:34px;cursor:pointer;
-  background:#fafbfe url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2366718a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center
+  appearance:none;padding-right:30px;cursor:pointer;
+  background:#fafbfe url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%2366718a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center
 }
-input:not([type=checkbox]):hover,select:hover{border-color:#c3cde0}
-input:not([type=checkbox]):focus,select:focus{border-color:#4b68e8;background:#fff;box-shadow:0 0 0 3px rgba(75,104,232,.13)}
-input::placeholder{color:#9aa2b6}
-.eye{
-  position:absolute;right:5px;top:50%;transform:translateY(-50%);width:28px;height:28px;padding:0;
-  border-radius:8px;display:grid;place-items:center;color:#8790a5
-}
+input:not([type=checkbox]):focus,select:focus{border-color:#4b68e8;background:#fff;box-shadow:0 0 0 3px rgba(75,104,232,.12)}
+.eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;padding:0;border-radius:7px;display:grid;place-items:center;color:#8790a5}
 .eye:hover{background:#edf1fa;color:#3950cc}
-label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:#323c54;font-size:12.5px}
+.row{display:flex;align-items:center;gap:8px}
+.row input,.row select{min-width:0;flex:1}
+label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#3c4763;font-size:12.2px}
 input[type=checkbox]{width:14px;height:14px;accent-color:#445fe0;cursor:pointer;margin:0}
-em{font-size:11px;color:#9b5f16;background:#fff3db;border-radius:12px;padding:2px 9px;font-weight:500;font-style:normal}
-.ok{color:#0f7662;background:#dcf7ec}
-.actions{display:flex;align-items:center;gap:9px;margin:6px 0 4px}
-.btn-primary{background:linear-gradient(125deg,#436bf0,#6650de);color:#fff;font-weight:600;box-shadow:0 3px 10px rgba(72,96,232,.26)}
-.btn-primary:hover:not(:disabled){background:linear-gradient(125deg,#385ee4,#5842d2)}
-.btn-secondary{background:#fff;color:#2c3650;border:1px solid #d7ddea;font-weight:500}
-.btn-secondary:hover:not(:disabled){background:#f5f7fc;border-color:#bfc9de}
-.btn-danger{background:#fff;color:#b4293b;border:1px solid #f0cfd4;font-weight:500}
-.btn-danger:hover:not(:disabled){background:#fff2f4;border-color:#e4a8b1}
-kbd{
-  display:inline-block;padding:1px 6px;margin:0 1px;font:11px "Segoe UI",monospace;color:#2c3b62;
-  background:#f1f4fb;border:1px solid #d5ddf0;border-bottom-width:2px;border-radius:5px
+.link-btn{padding:2px 4px;font-size:11.8px;color:#3853c4;border-radius:6px}
+.link-btn:hover{background:#edf2ff}
+.link-btn.danger{color:#b4293b}
+.link-btn.danger:hover{background:#fff2f4}
+.probe-bar{
+  display:flex;align-items:center;gap:10px;margin:14px 0 12px;padding:10px 12px;border-radius:11px;
+  background:#f7f9fe;border:1px solid #e6ecf8
 }
-footer{border-top:1px solid #eef0f6;padding:13px 26px;margin-top:auto;display:flex;align-items:center;gap:8px;background:#fcfdff}
-footer span{font-size:12px;color:#667085;margin-right:auto}
+.probe-msg{font-size:12px;color:#5a6580;line-height:1.45;min-width:0;flex:1;word-break:break-all}
+.probe-msg.ok{color:#0f7662;font-weight:500}
+.probe-msg.err{color:#c22b41}
+details{margin-top:10px;border:1px solid #eaeef6;border-radius:10px;padding:9px 12px;background:#fafbfe}
+summary{cursor:pointer;font-size:12px;font-weight:600;color:#4a5775;outline:none}
+details[open] summary{margin-bottom:10px}
+.guide-ol{margin:0;padding-left:17px;font-size:11.8px;line-height:1.7;color:#475575}
+.card{padding:16px 18px;border-radius:14px;border:1px solid #e4e9f2;margin-bottom:14px;background:#fff}
+.card h3{margin:0 0 6px;font-size:14px;font-weight:600;color:#1c253b;display:flex;align-items:center;justify-content:space-between}
+em.pill{font-size:11px;color:#9b5f16;background:#fff3db;border-radius:12px;padding:2px 9px;font-weight:500;font-style:normal}
+em.pill.ok{color:#0f7662;background:#dcf7ec}
+.note{background:#f5f8ff;border:1px solid #e3eafb;border-left:3px solid #6680ef;border-radius:10px;color:#45547f;padding:12px 14px;font-size:12.2px;line-height:1.75}
+kbd{display:inline-block;padding:1px 6px;margin:0 1px;font:11px "Segoe UI",monospace;color:#2c3b62;background:#f1f4fb;border:1px solid #d5ddf0;border-bottom-width:2px;border-radius:5px}
+footer{border-top:1px solid #eef0f6;padding:12px 24px;display:flex;align-items:center;gap:8px;background:#fcfdff;flex:none}
+footer span{font-size:12px;color:#5d6780;margin-right:auto}
 footer span.err{color:#c22b41}
-#cancel{color:#525c73}
-#save{background:#1f2433;color:#fff;font-weight:500;padding:9px 20px}
-#save:hover:not(:disabled){background:#343c54}
-.note{background:#f3f6ff;border:1px solid #e3eafb;border-left:3px solid #6680ef;border-radius:10px;color:#45547f;padding:11px 14px;margin-top:14px}
-
-article{min-height:0}
-section{overflow:auto;min-height:0}
-header,footer{flex:none}
-header{padding-bottom:9px}
-h2{font-size:13px;margin:7px 0 6px;font-weight:600;color:#44506a}
-h2 span,.minor,.links{font-size:12px;font-weight:400;color:#66738b}
-h2 span{margin-left:10px}
-.provider{padding:9px 16px;border-radius:15px;border:1px solid #dfe5ef;margin-bottom:9px}
-.provider.selected{border-color:#758afa;background:linear-gradient(120deg,#f4f7ff,#fbfbff)}
-.row,.picker,.links,.minor{display:flex;align-items:center;gap:10px}
-.row p{margin:0;font-size:11px}
-strong{font:600 15px "Segoe UI","Microsoft YaHei UI";margin-right:12px}
-.logo{width:32px;height:32px;border-radius:10px;display:grid;place-items:center}
-.logo svg{width:21px;stroke-width:2}
-.voice{background:#efeaff;color:#7450dc}
-.deep{background:#e6f1ff;color:#216cf4}
-.gpt{background:#ddf6ee;color:#0b866d}
-.row>em,.choose{margin-left:auto}
-.choose,#refresh{border:1px solid #dce2ef;background:white;padding:6px 13px;font-size:12px;border-radius:9px;white-space:nowrap}
-.selected .choose{background:#e3eaff;border-color:transparent;color:#304dc7;font-weight:600}
-.field,.picker{margin:9px 0 0}
-.field input,#model{height:36px;padding-top:0;padding-bottom:0;margin:0;background-color:white;font-size:13px}
-#model{min-width:0}
-#refresh{height:36px}
-.links{margin-top:8px;gap:12px}
-.links button{padding:3px;color:#3853c4;font-size:12px;white-space:nowrap}
-#notice{margin-right:auto}
-#logout{color:#9b3e55}
-.minor{justify-content:space-between;padding:1px 2px}
-#providers{padding-top:0}
-button:focus-visible{outline:2px solid #7386ed}
-#save{background:#425bdb}
+#save{background:#425bdb;color:#fff;font-weight:600;padding:8px 20px}
 #save:hover:not(:disabled){background:#344cc2}
-#routing{display:flex;align-items:center;gap:10px;margin-top:9px}
-#routing select,#limits select{width:auto;height:32px;margin:0;padding:4px 30px 4px 10px;font-size:12px}
-#routing button{margin-left:auto;color:#4056c6;padding:4px 0}
-#limits{padding-top:9px}
-#limits label{margin:3px 14px 4px 0}
-#limits p{margin:5px 0}
-.guide-row{display:flex;align-items:center;gap:12px;margin-top:7px;font-size:12px;color:#66738b}
-.guide-row button{padding:2px 4px;font-size:12px;color:#3853c4;border-radius:6px;white-space:nowrap}
-.guide-row button:hover{background:#edf2ff;color:#2740b5}
-.guide-row .guide-toggle{margin-left:auto;color:#556380}
-.guide-box{
-  margin-top:7px;padding:9px 12px;border-radius:10px;
-  background:#f6f8fe;border:1px solid #e1e8fa;
-  font-size:11.8px;line-height:1.65;color:#415072
-}
-.guide-box ol{margin:0;padding-left:17px}
-.guide-box li{margin:2px 0}
-.guide-box b{display:inline;margin:0;font:600 11.8px "Microsoft YaHei UI";color:#23335a;letter-spacing:0}
 </style>
-<main><aside><b><i></i>Sayhand</b>
-<button class="active"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m12 12 9-9m-5 5 3 3m0-6 2 2"/></svg>模型配置</button>
-<button><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>语音输入</button>
-<button><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3"/></svg>桌面控制</button>
-<small>Sayhand Desktop<br>v0.1 · Windows</small></aside>
-<article><header>模型配置</header><button id="close" title="关闭 (Esc)">×</button>
-<section id="providers">
-<h2>语音识别</h2>
-<div class="provider">
-<div class="row"><i class="logo voice"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg></i>
-<div><strong>豆包流式语音识别 2.0</strong><p>火山引擎 · 新版豆包语音控制台（必填，用于实时语音转文字）</p></div><em id="v">待配置</em></div>
-<div class="field"><input id="voice" type="password" placeholder="粘贴新版豆包语音控制台的 API Key" autocomplete="off"><button type="button" class="eye" data-for="voice" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
-<div class="guide-row">
-<button type="button" data-open="https://console.volcengine.com/speech">打开豆包语音控制台 ↗</button>
-<button type="button" class="guide-toggle" data-guide="voiceGuide" aria-expanded="false">详细配置步骤 ▾</button>
-</div>
-<div class="guide-box" id="voiceGuide" hidden>
-<ol>
-<li>点击上方打开 <b>火山引擎 · 豆包语音控制台</b>（console.volcengine.com/speech），登录账号并完成个人实名认证。</li>
-<li>确认页面顶部选中的<b>项目</b>（默认 <b>default</b> 即可；注意：开通服务与创建 API Key 必须在<b>同一个项目</b>下）。</li>
-<li>左侧导航进入 <b>「开通管理」</b>，找到 <b>「流式语音识别 2.0」</b>（小时版，资源 ID：volc.seedasr.sauc.duration）点击开通（新账号通常有免费体验时长）。</li>
-<li>左侧导航进入 <b>「API Key」</b> 页面（新版单 Key 鉴权，<b>无需</b>旧版的 AppID / Access Token），点击创建并复制 <b>API Key</b> 粘贴到上方输入框即可。</li>
-</ol>
-</div>
-</div>
-<h2>桌面控制 <span>选择一个模型来理解截图、操作电脑</span></h2>
-<div class="provider" id="deep">
-<div class="row"><i class="logo deep"><svg viewBox="0 0 24 24"><path d="M2 8c5-2 7 7 13 4 1-3 3-5 7-5-1 3-2 4-4 5 2 0 3 1 4 3-3 1-4 0-6-1C11 23 3 17 2 8Z" fill="currentColor"/><circle cx="6" cy="12" r=".7" stroke="white"/></svg></i>
-<div><strong>DeepSeek Flash</strong><em id="b">待配置</em></div><button class="choose" id="useDeep">选用</button></div>
-<div class="field"><input id="brain" type="password" placeholder="粘贴 DeepSeek API Key（sk-...）" autocomplete="off"><button type="button" class="eye" data-for="brain" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button></div>
-<div class="guide-row">
-<button type="button" data-open="https://platform.deepseek.com/api_keys">获取 API Key ↗</button>
-<button type="button" data-open="https://platform.deepseek.com/usage">充值 / 查余额 ↗</button>
-<button type="button" class="guide-toggle" data-guide="deepGuide" aria-expanded="false">详细配置步骤 ▾</button>
-</div>
-<div class="guide-box" id="deepGuide" hidden>
-<ol>
-<li>点击上方打开 <b>DeepSeek 开放平台</b>，登录账号后在「API Keys」页点击创建并复制密钥（以 <b>sk-</b> 开头，只显示一次请及时保存）。</li>
-<li>点击「充值 / 查余额」少量充值（如 ¥10，开启缓存后实测约 ¥0.2/分钟，非常耐用）。</li>
-<li>将密钥粘贴到上方输入框，点击卡片右侧「选用」，再点右下角「保存设置」即可开始使用。</li>
-</ol>
-</div>
-</div>
-<div class="provider" id="gpt">
-<div class="row"><i class="logo gpt"><svg viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7z M12 7l4.5 2.5v5L12 17l-4.5-2.5v-5z M12 2v5m9 10-4.5-2.5M3 17l4.5-2.5"/></svg></i>
-<div><strong>ChatGPT 订阅</strong><em id="signed">检查中</em></div><button class="choose" id="useGPT" disabled>选用</button></div>
-<div class="picker"><select id="model" aria-label="ChatGPT 模型"><option value="">登录后选择模型</option></select><button id="refresh" title="刷新可用模型">刷新模型</button></div>
-<div id="routing"><label for="mode">推理强度</label><select id="mode"><option value="auto">智能调节</option></select><button id="advanced" aria-expanded="false">调节范围与规则 ▾</button></div>
-<div id="limits" hidden>
-<label>最低<select id="min"></select></label><label>最高<select id="max"></select></label><br>
-<label><input type="checkbox" id="fast">简单指令优先速度</label>
-<label><input type="checkbox" id="retry">失败后提升强度</label>
-<p>复杂指令优先规划，操作顺利后降低强度。高推理可能增加等待时间和订阅用量。</p>
-</div>
-<div class="links"><span id="notice" role="status">截图和指令发送至 OpenAI，计入订阅额度。</span><button id="login">登录 ChatGPT</button><button id="logout" hidden>退出登录</button></div>
-</div>
-<div class="minor"><label><input id="clear" type="checkbox"> 清除本地保存的旧密钥</label><span>密钥留空沿用原值 · Windows 加密</span></div>
-</section>
-<section hidden>
-<h3>麦克风</h3><p>选择接收语音指令的输入设备。</p>
-<select id="mic"><option value="">系统默认麦克风</option></select>
-<h3>停顿多久算说完一句话</h3><p>由豆包服务端自动断句，时间越短越容易截断长句。</p>
-<select id="pause"><option value="350">0.35 秒 · 极速</option><option value="500">0.5 秒 · 快速</option><option value="800">0.8 秒 · 推荐</option><option value="1200">1.2 秒 · 从容</option></select>
-<h3>抗旁人收音（近场门限）</h3><p>过滤低于门限的远处人声与环境杂音，不用唤醒词也能减少旁人误触发。</p>
-<select id="gate"><option value="0">关闭 · 灵敏（安静环境）</option><option value="0.014">轻度 · 过滤远处人声（推荐）</option><option value="0.028">中度 · 适合多人房间</option><option value="0.048">强 · 仅贴近麦克风收音</option></select>
-<p class="note">开始后将持续向豆包发送音频，使用小时版额度。实时字幕会随识别更新，只有最终分句会提交给执行器。</p>
-</section>
-<section hidden>
-<h3>悬浮球</h3><p>单击光球收起控制栏，拖动控制栏或光球移动位置。</p>
-<div style="display:flex;flex-direction:column;gap:10px;margin:8px 0 4px">
-<label><input type="checkbox" id="top"> 始终显示在其他窗口上方</label>
-<label><input type="checkbox" id="showProcess"> 悬浮窗显示实时字幕与操作过程</label>
-</div>
-<p style="margin-top:4px">关闭「显示实时字幕与操作过程」后，悬浮球上方不再滚动显示识别文字和每步操作，仅在出错或需要确认时提醒。</p>
-<h3 style="margin-top:22px">真实控制</h3><p>点开始后，语音指令和任务截图将发送给所选模型服务商。周围人声也可能被当作指令。</p>
-<p>连按两次 <kbd>Esc</kbd> 或说“停止”立即停下，点结束关闭监听。<br>发送、付款等确认弹窗出现后，直接说“确认 / 可以”即可通过（或按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>），说“不要 / 取消”或双击 <kbd>Esc</kbd> 取消。</p>
-<p class="note">操作期间请留意屏幕。点击、滚轮或键盘输入可能使任务暂停，移动鼠标不会暂停。</p>
-</section>
-<footer><span></span><button id="cancel">取消</button><button id="save">保存设置</button></footer></article></main><script src="settings.js"></script></html>
+<main>
+<aside>
+  <b class="brand"><i></i>Sayhand</b>
+  <button class="active" data-tab="0"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m12 12 9-9m-5 5 3 3m0-6 2 2"/></svg>模型服务</button>
+  <button data-tab="1"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>语音识别</button>
+  <button data-tab="2"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3"/></svg>桌面控制</button>
+  <small>Sayhand Desktop<br>Windows x64</small>
+</aside>
+<article>
+  <header id="pageTitle">模型服务</header>
+  <button id="close" title="关闭 (Esc)">×</button>
+
+  <!-- Tab 0: Model Services -->
+  <section class="split" id="tab0">
+    <div class="plist-wrap">
+      <div class="plist" id="plist"></div>
+      <button type="button" id="addCustom">+ 添加自定义服务</button>
+    </div>
+    <div class="detail" id="detail">
+      <div class="detail-head">
+        <div class="detail-meta">
+          <div class="detail-title">
+            <span id="dTitle">DeepSeek 官方</span>
+            <span class="proto-pill" id="dProtoPill">DeepSeek Responses</span>
+          </div>
+        </div>
+        <button type="button" class="btn-del" id="dDel" hidden>删除</button>
+        <button type="button" class="btn-use" id="dUse">设为当前使用</button>
+      </div>
+
+      <!-- API Key Profile Form (Clean Progressive Disclosure) -->
+      <div id="apiForm">
+        <!-- Custom-only name/protocol/url block shown directly for custom profiles -->
+        <div id="customTop" hidden>
+          <div class="grid2">
+            <div class="grp">
+              <label class="lbl">服务名称</label>
+              <input id="fName" type="text" placeholder="例如：我的中转站">
+            </div>
+            <div class="grp">
+              <label class="lbl">接口协议</label>
+              <select id="fProto"></select>
+            </div>
+          </div>
+          <div class="grp">
+            <label class="lbl">Base URL <span id="fProtoHint"></span></label>
+            <input id="fUrl" type="text" placeholder="https://api.example.com/v1">
+          </div>
+        </div>
+
+        <div class="grp">
+          <label class="lbl">API Key <span id="fKeyState">待配置</span></label>
+          <div class="field">
+            <input id="fKey" type="password" placeholder="粘贴 API Key（本地加密保存）" autocomplete="off">
+            <button type="button" class="eye" data-for="fKey" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button>
+          </div>
+          <div class="row" style="margin-top:6px;justify-content:space-between">
+            <div class="row" id="fLinks"></div>
+            <button type="button" class="link-btn danger" id="btnClearKey" hidden>清除已保存密钥</button>
+          </div>
+        </div>
+
+        <div class="grp">
+          <label class="lbl">视觉模型 <span>需支持图片输入与工具调用</span></label>
+          <div class="row">
+            <input id="fModel" type="text" list="modelSuggest" placeholder="输入或下拉选择模型 ID">
+            <datalist id="modelSuggest"></datalist>
+            <button type="button" class="btn-sec" id="btnFetchModels">拉取列表</button>
+          </div>
+        </div>
+
+        <div class="probe-bar">
+          <button type="button" class="btn-pri" id="btnTest">测试连接</button>
+          <span class="probe-msg" id="probeMsg">验证密钥与视觉模型是否可用</span>
+        </div>
+
+        <details id="advBox">
+          <summary>高级设置（接口地址 / 协议 / 分辨率与缓存）</summary>
+          <div id="builtinProtoBlock">
+            <div class="grid2">
+              <div class="grp">
+                <label class="lbl">接口协议</label>
+                <select id="fProtoAdv"></select>
+              </div>
+              <div class="grp">
+                <label class="lbl">截图分辨率</label>
+                <select id="fHeight">
+                  <option value="600">600p（极速省流）</option>
+                  <option value="720">720p（推荐平衡）</option>
+                  <option value="1080">1080p（原图高清）</option>
+                </select>
+              </div>
+            </div>
+            <div class="grp">
+              <label class="lbl">Base URL</label>
+              <input id="fUrlAdv" type="text">
+            </div>
+          </div>
+          <div class="grid2">
+            <div class="grp">
+              <label class="lbl">推理强度 (effort)</label>
+              <select id="fEffort">
+                <option value="none">关闭 · none</option>
+                <option value="low">低 · low</option>
+                <option value="medium">中 · medium</option>
+                <option value="high">高 · high</option>
+              </select>
+            </div>
+            <div class="grp">
+              <label class="lbl">上下文缓存上限 (tokens)</label>
+              <input id="fKeep" type="number" min="8000" max="120000" step="2000">
+            </div>
+          </div>
+          <div class="grp" style="margin-bottom:2px">
+            <label class="chk"><input type="checkbox" id="fSecondLook">启用小目标局部精瞄 (second_look)</label>
+          </div>
+        </details>
+
+        <details id="guideBox" hidden>
+          <summary>配置步骤指引</summary>
+          <ol class="guide-ol" id="guideList"></ol>
+        </details>
+      </div>
+
+      <!-- ChatGPT Subscription OAuth Form -->
+      <div id="chatgptForm" hidden>
+        <div class="card">
+          <h3>ChatGPT Plus / Pro 订阅授权 <em class="pill" id="gptSigned">未登录</em></h3>
+          <p style="font-size:12px;color:#66738b;margin:0 0 12px" id="gptNotice">使用官方 Sign in with ChatGPT 授权，无需填写 API Key。</p>
+          <div class="row" style="margin-bottom:14px">
+            <button type="button" class="btn-pri" id="gptLogin">登录 ChatGPT</button>
+            <button type="button" class="btn-sec" id="gptRefresh" disabled>刷新模型</button>
+            <button type="button" class="btn-del" id="gptLogout" hidden>退出登录</button>
+            <button type="button" class="link-btn" style="margin-left:auto" data-open="https://chatgpt.com/settings/usage">查看用量 ↗</button>
+          </div>
+          <div class="grp">
+            <label class="lbl">订阅模型</label>
+            <select id="gptModel" disabled><option value="">登录后选择模型</option></select>
+          </div>
+          <details>
+            <summary>思考调度策略（可选）</summary>
+            <div class="grid2">
+              <div class="grp">
+                <label class="lbl">思考模式</label>
+                <select id="policyMode">
+                  <option value="auto">自动调节 · auto</option>
+                  <option value="none">固定关闭 · none</option>
+                  <option value="low">固定低 · low</option>
+                  <option value="medium">固定中 · medium</option>
+                  <option value="high">固定高 · high</option>
+                </select>
+              </div>
+              <div class="grp" id="policyRange">
+                <label class="lbl">自动范围（最低 / 最高）</label>
+                <div class="row">
+                  <select id="policyMin"></select>
+                  <select id="policyMax"></select>
+                </div>
+              </div>
+            </div>
+            <div class="row" id="policyFlags" style="gap:16px">
+              <label class="chk"><input type="checkbox" id="policyRetry">遇错自动加深思考</label>
+              <label class="chk"><input type="checkbox" id="policyFast">简单操作跳过思考</label>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 1: Voice Recognition ONLY -->
+  <section id="tab1" hidden>
+    <div class="card">
+      <h3>豆包流式语音识别 2.0（火山引擎） <em class="pill" id="vState">待配置</em></h3>
+      <p style="font-size:12px;color:#66738b;margin:0 0 10px">全双工流式 WebSocket 语音转文字，配合任意大模型实时下达指令。</p>
+      <div class="grp" style="margin-bottom:8px">
+        <div class="field">
+          <input id="voice" type="password" placeholder="粘贴新版豆包语音控制台 API Key" autocomplete="off">
+          <button type="button" class="eye" data-for="voice" title="显示 / 隐藏"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></button>
+        </div>
+        <div class="row" style="margin-top:6px;justify-content:space-between">
+          <button type="button" class="link-btn" data-open="https://console.volcengine.com/speech">打开豆包语音控制台 ↗</button>
+          <label class="chk"><input type="checkbox" id="clearVoice">清空语音密钥</label>
+        </div>
+      </div>
+      <details>
+        <summary>豆包语音 2.0 配置步骤（4 步）</summary>
+        <ol class="guide-ol">
+          <li>打开 <b>火山引擎 · 豆包语音控制台</b>（console.volcengine.com/speech）登录并完成个人实名认证。</li>
+          <li>确认顶部选中项目（默认 <b>default</b>；开通服务与创建 Key 必须在同一项目下）。</li>
+          <li>进入左侧 <b>「开通管理」</b>，开通 <b>「流式语音识别 2.0」</b>（小时版，volc.seedasr.sauc.duration）。</li>
+          <li>进入左侧 <b>「API Key」</b> 页面创建单 Key 粘贴到上方即可（无需旧版 AppID / Access Token）。</li>
+        </ol>
+      </details>
+    </div>
+    <div class="card">
+      <h3>麦克风与判停参数</h3>
+      <div class="grp">
+        <label class="lbl">麦克风设备</label>
+        <select id="mic"><option value="">系统默认麦克风</option></select>
+      </div>
+      <div class="grid2">
+        <div class="grp" style="margin-bottom:0">
+          <label class="lbl">判停静默时间</label>
+          <select id="pause">
+            <option value="500">500 ms · 极速响应</option>
+            <option value="800">800 ms · 标准</option>
+            <option value="1200">1200 ms · 稳重（慢语速）</option>
+          </select>
+        </div>
+        <div class="grp" style="margin-bottom:0">
+          <label class="lbl">近场人声过滤（防旁人误触发）</label>
+          <select id="gate">
+            <option value="0">关闭（灵敏拾音）</option>
+            <option value="0.014">轻度过滤</option>
+            <option value="0.025">标准近场（推荐）</option>
+            <option value="0.04">强力近场</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 2: Desktop Controls -->
+  <section id="tab2" hidden>
+    <div class="card">
+      <h3>悬浮球与界面显示</h3>
+      <div class="grp"><label class="chk"><input type="checkbox" id="top">悬浮球始终置顶显示</label></div>
+      <div class="grp" style="margin-bottom:0"><label class="chk"><input type="checkbox" id="showProcess">悬浮球展开实时思考与操作状态条</label></div>
+    </div>
+    <div class="note">
+      <b>安全与急停说明：</b><br>
+      • 连按两次 <kbd>Esc</kbd> 可立即停止当前任务并释放所有按键。<br>
+      • 执行期间你随时点击鼠标、滚动滚轮或敲击键盘都会立即暂停；停手 3 秒后自动恢复继续。<br>
+      • 发送、删除、关闭等敏感操作会先征求确认，直接口语说“确认 / 可以 / 好的”即可通过。
+    </div>
+  </section>
+
+  <footer>
+    <span id="footMsg">就绪</span>
+    <button type="button" id="cancel">取消</button>
+    <button type="button" id="save">保存配置</button>
+  </footer>
+</article>
+</main>
+<script src="settings.js"></script>
+</html>

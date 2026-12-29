@@ -1,6 +1,6 @@
 //! Click accuracy and latency on still test pages, through the same request code the real loop uses.
 use crate::action::Action;
-use crate::config::{Api, Config};
+use crate::config::Config;
 use crate::vision::{Ask, Vision, ModelEv, client};
 use crate::frame::{Frame, to_native};
 use crate::auth::Auth;
@@ -23,7 +23,7 @@ pub async fn run(cfg: Config, auth: Auth, prompts: Prompts, meta: &Path, dir: &P
     let logs = Path::new(&cfg.log.dir);
     let log = Log::open(logs, true)?;
     let ledger = Ledger::open(&logs.join("costs.jsonl"), cfg.budget.for_tests(), cfg.provider.price.clone())?.on_plan(auth.plan().is_some());
-    let vision = Vision { http: client()?, auth, provider: cfg.provider.clone(), quality: cfg.screen.jpeg_quality, prompts: Arc::new(prompts), case: Case { small: cfg.provider.small_height > 0, parts: cfg.provider.api == Api::DeepSeek, ..Case::default() }, line: None };
+    let vision = Vision { http: client()?, auth, provider: cfg.provider.clone(), quality: cfg.screen.jpeg_quality, prompts: Arc::new(prompts), case: Case { small: cfg.provider.small_height > 0, parts: cfg.provider.api.capabilities().parts, ..Case::default() }, line: None };
     let mut sent = (0, 0);
     let mut closer = 0;
     vision.warm().await;

@@ -1,7 +1,10 @@
-const {app,BrowserWindow,ipcMain,safeStorage,session,screen,shell}=require('electron')
+const {app,BrowserWindow,ipcMain,session,screen,shell}=require('electron')
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process')
 const asr=require('./asr')
 const {fit}=require('./bounds')
+const store=require('./store')
+const probe=require('./probe')
+const {ALLOWED_URLS}=require('./presets')
 const exe=path.join(__dirname,'bin','sayhand.exe')
 app.setName('Sayhand')
 app.setPath('userData',path.join(app.getPath('appData'),'SayhandDesktop'))
@@ -18,12 +21,7 @@ const notify=(kind,text)=>{
     orb.webContents.send('update',kind,text)
   }
 }
-const reveal=s=>s?safeStorage.decryptString(Buffer.from(s,'base64')):''
-const secret=s=>safeStorage.encryptString(s).toString('base64')
-function settings(){
-  return {policy:cfg.policy,model:cfg.model,pause:cfg.pause,gate:Number(cfg.gate)||0,mic:cfg.mic,voice:!!(cfg.voice||process.env.DOUBAO_API_KEY),
-    brain:!!(cfg.brain||process.env.DEEPSEEK_API_KEY),top:cfg.top,showProcess:cfg.showProcess!==false}
-}
+function settings(){return store.forRenderer(cfg)}
 function windowFor(page,width,height,isOrb=false){
   const win=new BrowserWindow({width,height,frame:false,transparent:true,show:false,resizable:false,
     minimizable:!isOrb,fullscreenable:false,
@@ -37,7 +35,7 @@ function windowFor(page,width,height,isOrb=false){
 function configure(){
   if(active)return notify('hint','请先结束会话，再修改配置')
   if(!panel){
-    panel=windowFor('settings',820,624)
+    panel=windowFor('settings',900,648)
     panel.on('closed',()=>panel=null)
     panel.once('ready-to-show',()=>panel?.show())
   }else panel.show()
@@ -70,14 +68,15 @@ function launch(){
   if(panel)return panel.show()
   if(accountBusy)return notify('hint','请先完成浏览器授权')
   if(active)return notify('hint','正在释放上一会话，请稍后再试')
-  if(!settings().voice||(cfg.model==='deepseek-flash'&&!settings().brain))return configure()
+  const activeProf=store.activeProfile(cfg)
+  if(!store.hasVoice(cfg)||!store.isProfileReady(activeProf))return configure()
   const s=active={reconnects:0,wsReady:false}
   s.pin=setInterval(()=>{if(cfg?.top)pinOrb()},900)
   const fail=m=>finish(s,m,true)
   try{
-    const key=reveal(cfg.voice)||process.env.DOUBAO_API_KEY
-    const brain=reveal(cfg.brain)||process.env.DEEPSEEK_API_KEY
-    logDesktop(`launch: model=${cfg.model} pause=${cfg.pause} gate=${Number(cfg.gate)||0}`)
+    const key=store.resolveVoiceKey(cfg)
+    const spec=store.buildLaunchSpec(cfg)
+    logDesktop(`launch: profile=${spec.profile.id} protocol=${spec.profile.protocol} model=${spec.profile.model} pause=${cfg.pause} gate=${Number(cfg.gate)||0}`)
     notify('connecting','正在连接豆包')
     s.timer=setTimeout(()=>fail('连接超时，请检查网络'),25000)
     const onSpeech=(text,final)=>{
@@ -147,24 +146,15 @@ function launch(){
     s.ws=asr.connect(key,cfg.pause,async()=>{
       if(s.done)return
       s.wsReady=true
-      const gpt=cfg.model!=='deepseek-flash'
-      const baseEnv={...process.env,SAYHAND_DESKTOP_MODEL:cfg.model,SAYHAND_DESKTOP_PIPE:'1'}
-      if(gpt){
-        delete baseEnv.DEEPSEEK_API_KEY
-        baseEnv.SAYHAND_GPT_POLICY=cfg.policy
-      }
-      else baseEnv.DEEPSEEK_API_KEY=brain
-      delete baseEnv.DOUBAO_API_KEY
-      const env=await require('./account').envWithProxy(gpt?'https://api.openai.com':'https://api.deepseek.com',baseEnv)
+      const env=await require('./account').envWithProxy(spec.proxyUrl,spec.env)
       if(s.done)return
-      const p=s.child=spawn(exe,['run','--provider',gpt?'openai':'deepseek','--auth',gpt?'chatgpt':'api_key','--execute','--start'],{
-        windowsHide:true,cwd:path.dirname(exe),env})
+      const p=s.child=spawn(exe,spec.args,{windowsHide:true,cwd:path.dirname(exe),env})
       p.on('error',()=>{fail('执行器启动失败，请重新构建');if(active===s)active=null})
       p.stdin.on('error',()=>fail('已断开执行器'))
       p.stderr.resume()
       require('node:readline').createInterface({input:p.stdout}).on('line',line=>{
         if(s.done)return
-        if(gpt&&/^@reasoning (none|low|medium|high)$/.test(line))notify('reasoning',line.split(' ')[1])
+        if(spec.isChatgpt&&/^@reasoning (none|low|medium|high)$/.test(line))notify('reasoning',line.split(' ')[1])
         if(line.startsWith('@progress ')){
           try{
             const prog=JSON.parse(line.slice(10))
@@ -193,8 +183,7 @@ function launch(){
 if(!app.requestSingleInstanceLock())app.quit()
 else app.whenReady().then(()=>{
   file=path.join(app.getPath('userData'),'profile.json')
-  cfg={policy:'auto,none,high,1,1',model:'deepseek-flash',pause:500,gate:0,mic:'',top:true,showProcess:true}
-  try{Object.assign(cfg,JSON.parse(fs.readFileSync(file,'utf8')))}catch{}
+  cfg=store.load(file)
   session.defaultSession.setPermissionRequestHandler((wc,perm,cb,d)=>cb(
     [orb?.webContents,panel?.webContents].includes(wc)&&perm==='media'&&!d.mediaTypes?.includes('video')))
   orb=windowFor('orb',452,214,true)
@@ -220,31 +209,26 @@ else app.whenReady().then(()=>{
     finally{accountBusy=false}
   })
   ipcMain.handle('profile',()=>settings())
+  ipcMain.handle('probe',async(e,op,v)=>{
+    if(e.sender!==panel?.webContents||active)return {ok:false,error:'请先结束当前会话'}
+    const saved=cfg.profiles.find(p=>p.id===v?.id)
+    const key=(typeof v?.apiKey==='string'&&v.apiKey.trim())?v.apiKey.trim():store.resolveApiKey(saved)
+    if(op==='models')return await probe.listModels(v,key)
+    if(op==='test')return await probe.testConnection(v,key)
+    return {ok:false,error:'未知检测操作'}
+  })
   ipcMain.handle('save',(e,v)=>{
-    if(e.sender!==panel?.webContents||active)return false
-    if(accountBusy||!/^[-\w.:]+$/.test(v.model))return false
-    if(!/^(auto|none|low|medium|high),(none|low|medium|high),(none|low|medium|high),[01],[01]$/.test(v.policy))return false
-    const next={...cfg,policy:v.policy,model:v.model,mic:String(v.mic),pause:Math.max(300,Math.min(5000,Number(v.pause)||800)),
-      gate:Math.max(0,Math.min(0.08,Number(v.gate)||0)),top:!!v.top,showProcess:v.showProcess!==false}
-    for(const k of ['voice','brain']){
-      if(v[k].trim())next[k]=secret(v[k].trim())
-      else if(v.clear)delete next[k]
-    }
-    fs.writeFileSync(file,JSON.stringify(next))
-    cfg=next
+    if(e.sender!==panel?.webContents||active||accountBusy)return false
+    cfg=store.applySave(cfg,file,v)
     pinOrb()
-    notify('hint',settings().voice&&(cfg.model!=='deepseek-flash'||settings().brain)?'已保存 · 点开始即可控制桌面':'请补充密钥')
+    const ready=store.hasVoice(cfg)&&store.isProfileReady(store.activeProfile(cfg))
+    notify('hint',ready?'已保存 · 点开始即可控制桌面':'请补充语音或模型密钥')
     return true
   })
   ipcMain.on('action',(e,k,data)=>{
     if(e.sender===panel?.webContents&&k==='dismiss')return panel.close()
     if(e.sender===panel?.webContents&&k==='openUrl'){
-      const allowed=new Set([
-        'https://console.volcengine.com/speech',
-        'https://platform.deepseek.com/api_keys',
-        'https://platform.deepseek.com/usage'
-      ])
-      if(typeof data==='string'&&allowed.has(data))shell.openExternal(data)
+      if(typeof data==='string'&&ALLOWED_URLS.has(data))shell.openExternal(data)
       return
     }
     if(e.sender!==orb.webContents)return

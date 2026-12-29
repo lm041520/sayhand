@@ -31,6 +31,7 @@ mod overlay;
 mod phrases;
 mod pointer_lease;
 mod prompts;
+mod protocol;
 mod reasoning;
 mod replay;
 mod sim;
@@ -344,17 +345,18 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args)
         s.watch(view.clone(), shots.map(PathBuf::from));
     }
     let screens = view.displays().len() > 1;
-    let responses = cfg.provider.at("responses");
-    let line = Some(match cfg.provider.api {
-        config::Api::OpenAi => conversation::Line::new(&responses, auth.clone(), log.clone()),
-        config::Api::DeepSeek => conversation::Line::telling_all(&responses, auth.clone(), log.clone(), http.clone()),
+    let endpoint = protocol::endpoint(cfg.provider.api, &cfg.provider.url);
+    let line = Some(if cfg.provider.api.capabilities().stateful_ws {
+        conversation::Line::new(&endpoint, auth.clone(), log.clone())
+    } else {
+        conversation::Line::telling_all_for(cfg.provider.api, &endpoint, auth.clone(), log.clone(), http.clone())
     });
     let elevated = input::we_are_elevated() && sim.is_none();
     let memory = sim.is_none().then(|| memory::Memory::usual(cfg.memory.keep_days)).flatten();
     let case = prompts::Case {
         screens,
         small: cfg.provider.small_height > 0,
-        parts: cfg.provider.api == config::Api::DeepSeek,
+        parts: cfg.provider.api.capabilities().parts,
         twice: cfg.provider.second_look,
         film: cfg.model.film,
         memory: memory.is_some(),
@@ -531,11 +533,47 @@ async fn main() -> Result<()> {
     }
     if std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some() {
         cfg.screen.stop_button = false;
-        if let Ok(model) = std::env::var("SAYHAND_DESKTOP_MODEL") {
+        if let Ok(api_str) = std::env::var("SAYHAND_DESKTOP_API")
+            && let Some(api) = config::Api::named(&api_str)
+        {
+            let mut p = cfg.provider.clone();
+            if p.api != api {
+                p.api = api;
+                p.tier = if api == config::Api::OpenAi { "fast".into() } else { String::new() };
+                p.plain_after_ms = if api.capabilities().plain_race { 3500 } else { 0 };
+                p.second_look = api == config::Api::DeepSeek;
+                p.show_press = api.capabilities().parts;
+                p.halves = false;
+            }
+            cfg.provider = p;
+        }
+        if let Ok(name) = std::env::var("SAYHAND_DESKTOP_PROVIDER_NAME") && !name.trim().is_empty() {
+            cfg.provider.name = name;
+        }
+        if let Ok(url) = std::env::var("SAYHAND_DESKTOP_URL") && !url.trim().is_empty() {
+            cfg.provider.url = url;
+        }
+        if let Ok(model) = std::env::var("SAYHAND_DESKTOP_MODEL") && !model.trim().is_empty() {
             cfg.provider.model = model;
         }
+        if let Ok(key_env) = std::env::var("SAYHAND_DESKTOP_KEY_ENV") && !key_env.trim().is_empty() {
+            cfg.provider.key_env = key_env;
+        }
+        if let Ok(effort) = std::env::var("SAYHAND_DESKTOP_EFFORT") && !effort.trim().is_empty() {
+            cfg.provider.effort = effort;
+        }
+        if let Ok(h) = std::env::var("SAYHAND_DESKTOP_SMALL_HEIGHT") && let Ok(v) = h.parse::<u32>() {
+            cfg.provider.small_height = v;
+        }
+        if let Ok(k) = std::env::var("SAYHAND_DESKTOP_KEEP_TOKENS") && let Ok(v) = k.parse::<u64>() {
+            cfg.provider.keep_tokens = v;
+        }
+        if let Ok(sl) = std::env::var("SAYHAND_DESKTOP_SECOND_LOOK") {
+            cfg.provider.second_look = matches!(sl.as_str(), "1" | "true");
+        }
     }
-    let prompts = home.prompts(&cfg.provider.name, cfg.provider.api)?;
+    let prompt_folder = if matches!(cfg.provider.api, config::Api::OpenAi) { "openai" } else { "deepseek" };
+    let prompts = home.prompts(prompt_folder, cfg.provider.api)?;
     if args.rest.is_empty() {
         bail!("缺少命令，用 --help 查看用法");
     }
@@ -567,7 +605,7 @@ async fn main() -> Result<()> {
             let case = prompts::Case {
                 screens: displays::list().len() > 1,
                 small: cfg.provider.small_height > 0,
-                parts: cfg.provider.api == config::Api::DeepSeek,
+                parts: cfg.provider.api.capabilities().parts,
                 twice: cfg.provider.second_look,
                 film: cfg.model.film,
                 memory: true,

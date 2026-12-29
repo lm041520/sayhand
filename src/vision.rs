@@ -14,7 +14,6 @@ use base64::Engine;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::{FuturesOrdered, FuturesUnordered};
-use reqwest::header::AUTHORIZATION;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -266,25 +265,44 @@ pub struct Vision {
 
 /// Where the pieces of an answer come from.
 enum Pieces {
-    Http { buf: Vec<u8>, stream: std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Send>> },
+    Http {
+        buf: Vec<u8>,
+        stream: std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>,
+        adapter: crate::protocol::SseAdapter,
+        queued: std::collections::VecDeque<Value>,
+    },
     Line(Answer),
 }
 
 impl Pieces {
+    fn http(stream: impl futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Send + 'static, api: Api) -> Self {
+        Self::Http { buf: vec![], stream: Box::pin(stream), adapter: crate::protocol::SseAdapter::for_api(api), queued: std::collections::VecDeque::new() }
+    }
+
     /// None: that was all.
     async fn next(&mut self) -> Result<Option<Value>> {
         match self {
             Self::Line(a) => Ok(Some(a.events.recv().await.context("连接已断开")?)),
-            Self::Http { buf, stream } => loop {
+            Self::Http { buf, stream, adapter, queued } => loop {
+                if let Some(v) = queued.pop_front() {
+                    return Ok(Some(v));
+                }
                 while let Some(p) = buf.iter().position(|&b| b == b'\n') {
                     let line: Vec<u8> = buf.drain(..=p).collect();
-                    if let Some(Ok(v)) = line.strip_prefix(b"data: ").map(serde_json::from_slice::<Value>) {
-                        return Ok(Some(v));
+                    let line = String::from_utf8_lossy(&line);
+                    if let Some(data) = line.trim_end().strip_prefix("data:") {
+                        queued.extend(adapter.feed_line(data));
+                        if let Some(v) = queued.pop_front() {
+                            return Ok(Some(v));
+                        }
                     }
                 }
                 match stream.next().await {
                     Some(chunk) => buf.extend_from_slice(&chunk?),
-                    None => return Ok(None),
+                    None => {
+                        queued.extend(adapter.finish());
+                        return Ok(queued.pop_front());
+                    }
                 }
             },
         }
@@ -466,22 +484,26 @@ impl Reader {
 impl Vision {
     /// The size in which the model gets to see this. `small`: as small as is enough to find the way.
     pub fn size(&self, f: &Frame, small: bool) -> (u32, u32) {
-        match self.provider.api {
-            Api::DeepSeek if small => {
-                let (w, h) = f.size_in(self.provider.small_height);
+        let caps = self.provider.api.capabilities();
+        if small {
+            let (w, h) = f.size_in(self.provider.small_height);
+            if let Some(grid) = caps.patch_align {
                 let max = crops::kept(f.w, f.h, 1.0);
-                let snap = |n: u32, m: u32| (((n + 7) / 14).max(1) * 14).min(m);
+                let snap = |n: u32, m: u32| (((n + grid / 2) / grid).max(1) * grid).min(m);
                 (snap(w, max.0), snap(h, max.1))
+            } else {
+                (w, h)
             }
-            _ if small => f.size_in(self.provider.small_height),
-            Api::OpenAi => f.size_in(FULL),
-            Api::DeepSeek => crops::kept(f.w, f.h, 1.0),
+        } else if caps.patch_align.is_some() {
+            crops::kept(f.w, f.h, 1.0)
+        } else {
+            f.size_in(FULL)
         }
     }
 
     /// It may write steps that do not exist, and can be told so.
     pub fn lenient(&self) -> bool {
-        self.provider.api == Api::DeepSeek
+        self.provider.api != Api::OpenAi
     }
 
     /// What to tell it about a step that could not be read.
@@ -500,8 +522,12 @@ impl Vision {
     /// Open the TLS connection ahead of the first request.
     pub async fn warm(&self) {
         let b = &self.provider;
+        if b.api == Api::Anthropic {
+            return;
+        }
         if let Ok(auth) = self.auth.header().await {
-            let _ = self.http.get(b.at(&if b.api == Api::OpenAi { format!("models/{}", b.model) } else { "models".into() })).header(AUTHORIZATION, auth).send().await;
+            let url = b.at(&if b.api == Api::OpenAi { format!("models/{}", b.model) } else { "models".into() });
+            let _ = crate::protocol::apply_headers(self.http.get(url), b.api, &auth).send().await;
         }
     }
 
@@ -527,7 +553,7 @@ impl Vision {
             p.fit(&mut body)?;
         }
         let resp = tokio::time::timeout(Duration::from_secs(5), self.send(body)).await.context("确认意图超时")??;
-        let mut pieces = Pieces::Http { buf: vec![], stream: Box::pin(resp.bytes_stream()) };
+        let mut pieces = Pieces::http(resp.bytes_stream(), m.api);
         let mut out = String::new();
         while let Ok(Ok(Some(e))) = tokio::time::timeout(Duration::from_secs(4), pieces.next()).await {
             match e["type"].as_str().unwrap_or("") {
@@ -567,9 +593,12 @@ impl Vision {
     /// One request by itself. On the plan two things can be put right, each once: the tier and the token.
     async fn send(&self, mut body: Value) -> Result<reqwest::Response> {
         let mut renewed = false;
+        let url = crate::protocol::endpoint(self.provider.api, &self.provider.url);
         for _ in 0..3 {
             let auth = self.auth.header().await?;
-            let resp = self.http.post(self.provider.at("responses")).header(AUTHORIZATION, auth.clone()).json(&body).send().await?;
+            let wire = crate::protocol::translate_body(self.provider.api, body.clone());
+            let req = crate::protocol::apply_headers(self.http.post(&url), self.provider.api, &auth);
+            let resp = req.json(&wire).send().await?;
             let st = resp.status();
             if st.is_success() {
                 return Ok(resp);
@@ -682,7 +711,7 @@ impl Vision {
         if let Some(p) = self.auth.plan() {
             p.fit(&mut body)?;
         }
-        let mut pieces = Pieces::Http { buf: vec![], stream: Box::pin(self.send(body).await?.bytes_stream()) };
+        let mut pieces = Pieces::http(self.send(body).await?.bytes_stream(), m.api);
         let mut change = None;
         while let Some(e) = pieces.next().await? {
             match e["type"].as_str().unwrap_or("") {
@@ -715,7 +744,8 @@ impl Vision {
             {"type": "input_image", "image_url": picture, "detail": "original"}]);
         let body = json!({"model": self.provider.model, "reasoning": {"effort": "none"}, "tool_choice": "required", "instructions": p.tool("second_look"),
             "tools": second_look_tools(p), "input": [{"role": "user", "content": content}]});
-        let r: Value = self.send(body).await?.json().await?;
+        let raw: Value = self.send(body).await?.json().await?;
+        let r = crate::protocol::parse_nonstream(self.provider.api, raw);
         hold.settle(token_cost(&self.provider.model, &self.provider.price, "", &r["usage"]), json!({"model": self.provider.model, "second_look": true, "usage": r["usage"]}));
         let call = r["output"].as_array().into_iter().flatten().find(|o| o["type"] == "function_call" && o["name"] == "point");
         let Some(f) = call.and_then(|c| c["arguments"].as_str()).map(|a| fields(a).closed) else { return Ok(None) };
@@ -844,7 +874,7 @@ impl Vision {
                 let resp = tokio::time::timeout(silent, self.send(body)).await.context("请求超时")??;
                 server = resp.headers().get("openai-processing-ms").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
                 headers = Some(t0.elapsed().as_millis() as u64);
-                Pieces::Http { buf: vec![], stream: Box::pin(resp.bytes_stream()) }
+                Pieces::http(resp.bytes_stream(), self.provider.api)
             }
         };
 

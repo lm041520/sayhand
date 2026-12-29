@@ -1826,7 +1826,7 @@ impl Agent {
         }
         let recent_fail = self.task.steps.iter().rev().find(|s| !s.aside() && !s.result.is_empty() && !s.result.starts_with("skipped"))
             .is_some_and(|s| s.result.starts_with("failed"));
-        let retry = (self.task.trouble >= 2 || recent_fail || self.is_stalled()) && self.cfg.provider.name == "deepseek"
+        let retry = (self.task.trouble >= 2 || recent_fail || self.is_stalled()) && self.cfg.provider.api.capabilities().plain_race
             && std::env::var_os("SAYHAND_DESKTOP_PIPE").is_some();
         let route = self.desktop_effort(false);
         let effort = route.map(|r| r.0);
