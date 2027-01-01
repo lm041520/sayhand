@@ -14,6 +14,42 @@ use std::time::{Duration, Instant, SystemTime};
 const PART: u64 = 16 << 20;
 /// How often a long run looks for old files again.
 const TIDY: Duration = Duration::from_secs(6 * 3600);
+const CRASHES: &str = "crashes.jsonl";
+const CRASHES_MOST: u64 = 1 << 20;
+static CRASHES_IN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn keep_crashes(dir: &Path) {
+    let Ok(mut to) = CRASHES_IN.lock() else { return };
+    let first = to.replace(dir.join(CRASHES)).is_none();
+    drop(to);
+    if !first {
+        return;
+    }
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        let what = p
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| p.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let thread = std::thread::current();
+        let v = json!({
+            "at": chrono::Local::now().format("%FT%T%.3f").to_string(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "thread": thread.name(),
+            "place": p.location().map(|l| l.to_string()),
+            "what": what.chars().take(400).collect::<String>(),
+        });
+        if let Some(path) = CRASHES_IN.try_lock().ok().and_then(|p| p.clone()) {
+            let full = std::fs::metadata(&path).is_ok_and(|m| m.len() > CRASHES_MOST);
+            if let Ok(mut f) = OpenOptions::new().create(true).write(true).append(!full).truncate(full).open(&path) {
+                let _ = f.write_all(format!("{v}\n").as_bytes()).and_then(|()| f.sync_data());
+            }
+        }
+        before(p);
+    }));
+}
 
 struct Out {
     file: File,
@@ -81,6 +117,7 @@ impl Log {
     /// As the settings say.
     pub fn start(cfg: &config::Log) -> Result<Self> {
         let log = Self::open(Path::new(&cfg.dir), cfg.text)?;
+        keep_crashes(Path::new(&cfg.dir));
         let mut o = log.out.lock().unwrap();
         (o.keep_days, o.max_total) = (cfg.keep_days, cfg.max_total_mb << 20);
         if o.max_total > 0 {

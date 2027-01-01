@@ -95,8 +95,17 @@ const CUES: [&str; 15] =
 
 /// Did the newest `added` bytes of `heard` complete a phrase that may turn the request around?
 pub fn turned_around(heard: &str, added: usize) -> bool {
-    let old = heard.len() - added;
-    CUES.iter().any(|c| heard.rfind(c).is_some_and(|p| p + c.len() > old))
+    let old = heard.len().saturating_sub(added);
+    CUES.iter().any(|c| {
+        heard.match_indices(c).any(|(p, _)| {
+            if p + c.len() <= old {
+                return false;
+            }
+            // Do not treat rhetorical questions ("是不是", "要不要") as changing one's mind.
+            let before = heard[..p].chars().next_back();
+            !((*c == "不是" && before == Some('是')) || (*c == "不要" && before == Some('要')))
+        })
+    })
 }
 
 #[cfg(test)]
@@ -118,6 +127,10 @@ mod tests {
         for s in ["不可以", "不行", "先别发", "等一下", "可以吗", "确认一下再说", "算了", "不要"] {
             assert!(!is_confirm_intent(s), "should not confirm: {s}");
         }
+        assert!(!turned_around("你下面是不是也都打开了一个东西", "你下面是不是也都打开了一个东西".len()));
+        assert!(!turned_around("要不要先看看这个", "要不要先看看这个".len()));
+        assert!(turned_around("不是这个，点右边", "不是这个，点右边".len()));
+        assert!(turned_around("不要点发送", "不要点发送".len()));
     }
 
     #[test]

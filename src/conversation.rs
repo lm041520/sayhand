@@ -173,6 +173,7 @@ impl Line {
     }
 
     /// For a service that remembers nothing (defaults to DeepSeek Responses).
+    #[cfg(test)]
     pub fn telling_all(url: &str, auth: Auth, log: Log, http: reqwest::Client) -> Self {
         Self::telling_all_for(Api::DeepSeek, url, auth, log, http)
     }

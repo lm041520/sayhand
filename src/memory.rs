@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
-/// The longest preferences, in characters. They are read with every step.
-pub const MOST: usize = 1000;
+/// The longest preferences / custom instructions, in characters. They are read with every step.
+pub const MOST: usize = 2000;
 /// So much of the records is shown at a time, in characters.
 const SHOWN: usize = 6000;
 /// And so much of one task is kept.

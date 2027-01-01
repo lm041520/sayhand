@@ -2586,6 +2586,21 @@ impl Agent {
                                 return;
                             }
                         }
+                        if target.as_ref().is_some_and(|t| t.gone) {
+                            let what = target.as_ref().map_or("", |t| t.what.as_str());
+                            self.log.ev("second_look_miss", json!({"id": id, "action": a.name(), "target": what}));
+                            say!("→ 局部放大未找到「{what}」，跳过点击重新看屏");
+                            if self.claim(id) {
+                                self.counter += 1;
+                                let step_id = self.counter as usize;
+                                let res = format!("skipped, nothing was pressed: zoomed second look did not find {what:?} at that place");
+                                self.task.steps.push(Step { flight: id, call, ..Step::plain(step_id, &a.describe(), &a.label(), &res) });
+                                (self.acting, self.marking) = (None, None);
+                                self.drop_flights(|_| true);
+                                self.ask("stale");
+                            }
+                            return;
+                        }
                         if self.claim(id) && self.acting.as_ref().is_some_and(|a| !a.closed) {
                             if self.marking.take().is_some()
                                 && let Some(act) = self.acting.as_mut()
@@ -2647,11 +2662,10 @@ impl Agent {
                 let lost_prev = err.contains("previous_response_not_found");
                 let (quick, looks, lined) = self.flights.remove(&id).map_or((false, false, false), |f| (f.quick, f.looks(), f.lined));
                 let is_http = self.vision.line.as_ref().is_some_and(|l| l.is_http());
-                if lined {
-                    // what is still there of the conversation is not certain, so the next question tells everything again
+                if lined && !is_http {
+                    // For stateful WebSocket lines, server state is uncertain after failure; stateless HTTP lines keep `head` intact for 93%+ cache hits.
                     self.begin_anew("failed");
-                    // Only penalize true persistent WebSocket lines; HTTP-backed lines (DeepSeek) don't benefit from 60s amnesia fallback.
-                    if !lost_prev && !is_http {
+                    if !lost_prev {
                         (self.line_failures, self.line_failed) = (self.line_failures + 1, Instant::now());
                         if self.line_failures == LINE_FAILURES {
                             say!("长连接不可用，改用单次请求");
@@ -3275,6 +3289,9 @@ impl Agent {
             Kind::Done { .. } if self.practice => "practice run, not really carried out; treat it as done".into(),
             Kind::Done { .. } if times > 1 => format!("done; you have pressed at this place {times} times now{}", if o.drifted { DRIFTED } else { "" }),
             Kind::Done { .. } if o.drifted => format!("done{DRIFTED}"),
+            Kind::Done { .. } if o.rested && a.queue.front().is_some_and(|q| matches!(q.action, Action::Wait { .. })) => {
+                "done; with only a wait after it, it did not go by its time: the next picture was taken once the screen was at rest. If that is too early, just wait again, with no other step".into()
+            }
             Kind::Done { .. } if o.rested => "done; as the last step it did not go by its time: the next picture was taken once the screen was at rest".into(),
             Kind::Done { .. } => "done".into(),
             Kind::Stale((why, _)) => format!("skipped, nothing was pressed: {why}"),

@@ -44,13 +44,15 @@ pub struct Target {
     pub what: String,
     /// So small that it may well miss it at the first look.
     pub small: bool,
+    /// The enlarged second look explicitly said nothing matching `what` is at that place.
+    pub gone: bool,
 }
 
 impl Target {
     fn of(name: &str, f: &Fields) -> Option<Self> {
         let what = f.closed.get("target").and_then(Value::as_str).map(str::trim).filter(|w| !w.is_empty())?;
         let presses = ["click", "double_click", "right_click"].contains(&name);
-        presses.then(|| Self { what: what.into(), small: f.closed.get("small").and_then(Value::as_bool).unwrap_or(false) })
+        presses.then(|| Self { what: what.into(), small: f.closed.get("small").and_then(Value::as_bool).unwrap_or(false), gone: false })
     }
 }
 
@@ -759,7 +761,7 @@ impl Vision {
         let (near, quality) = (whole.near(at), self.quality);
         let near_by = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= AGREE && (a.1 - b.1).abs() <= AGREE;
         // what each answer says, and what went wrong
-        let (mut said, mut trouble) = (vec![], vec![]);
+        let (mut said, mut trouble, mut missed) = (vec![], vec![], 0usize);
         let asking = async {
             let part = near.clone();
             let picture = match tokio::task::spawn_blocking(move || part.jpeg(&frame, quality).map(|j| url(&j))).await {
@@ -773,7 +775,10 @@ impl Vision {
             while let Some(r) = all.next().await {
                 let to = match r {
                     Ok(Some(p)) => whole.on_whole(&near, p),
-                    Ok(None) => at,
+                    Ok(None) => {
+                        missed += 1;
+                        continue;
+                    }
                     Err(e) => {
                         trouble.push(self.auth.redact(&format!("{e:#}")));
                         continue;
@@ -792,9 +797,11 @@ impl Vision {
             false
         };
         let agreed = tokio::time::timeout(SECOND_LOOK, asking).await;
-        // if no two of them agree, the one closest to the first look
+        let gone = said.is_empty() && missed > 0;
         let to = said.iter().copied().min_by_key(|p: &(i32, i32)| (p.0 - at.0).abs() + (p.1 - at.1).abs()).unwrap_or(at);
-        looked.lock().unwrap().push(json!({"ms": t0.elapsed().as_millis() as u64, "moved": [to.0 - at.0, to.1 - at.1], "agreed": agreed.ok(), "trouble": trouble}));
+        let mut target = target;
+        target.gone = gone;
+        looked.lock().unwrap().push(json!({"ms": t0.elapsed().as_millis() as u64, "moved": [to.0 - at.0, to.1 - at.1], "agreed": agreed.ok(), "gone": gone, "trouble": trouble}));
         ModelEv::Call { action: action.with_points(|_| to), call, target: Some(target) }
     }
 

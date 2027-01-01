@@ -692,7 +692,7 @@ impl Executor {
                 let (before, from) = (self.store.latest(), if self.follows { self.last_press } else { Instant::now() });
                 let ms = Duration::from_millis(*ms);
                 // how long something is held down may well be what is meant
-                if self.pass_until(gen_, from + ms, |h| !h.grip.holds() && h.next.last())? {
+                if self.pass_until(gen_, from + ms, |h| !h.grip.holds() && (h.next.last() || h.next.get() == Next::WAIT))? {
                     self.rested = true;
                     let s = Settle::patient(self.settle.quiet);
                     self.rest(gen_, from, Settle { first: s.first.min(ms), ..s })?;

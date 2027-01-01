@@ -205,6 +205,34 @@ pub fn start(store: Arc<FrameStore>, fps: u32, view: Arc<View>) -> Capture {
             let mut d = match Duplicator::new(view.displays()[want], want) {
                 Ok(d) => d,
                 Err(e) => {
+                    // Dual-GPU laptops (0x887A0004) or remote sessions may refuse DXGI duplication:
+                    // fall back to GDI capture automatically and retry DXGI periodically.
+                    let disp = view.displays()[want];
+                    if let Some(f) = gdi(&disp, want) {
+                        if !std::mem::replace(&mut told, true) {
+                            crate::say!("DXGI 截屏不可用（{e:#}），已自动切换为 GDI 兼容模式");
+                        }
+                        store.push(f);
+                        let gdi_gap = gap.max(Duration::from_millis(66));
+                        let mut retry_dxgi = Instant::now();
+                        while !s.load(Ordering::Relaxed) && retry_dxgi.elapsed() < Duration::from_secs(10) {
+                            if renew() {
+                                continue 'open;
+                            }
+                            let (fg, on) = crate::displays::front(&view.displays());
+                            if view.follow(fg, on).is_some() || view.want() != want {
+                                continue 'open;
+                            }
+                            let t = Instant::now();
+                            if let Some(f) = gdi(&disp, want) {
+                                store.push(f);
+                            }
+                            std::thread::sleep(gdi_gap.saturating_sub(t.elapsed()));
+                        }
+                        retry_dxgi = Instant::now();
+                        let _ = retry_dxgi;
+                        continue;
+                    }
                     // the secure desktop (UAC, lock screen) refuses capture for a while
                     if !std::mem::replace(&mut told, true) {
                         crate::say!("截屏不可用：{e:#}");
